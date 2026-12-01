@@ -1,0 +1,12 @@
+node_modules/
+.expo/
+dist/
+.env
+ios/
+android/
+.tmp-export/
+google-services.json
+GoogleService-Info.plist
+firestore-debug.log
+firebase-debug.log
+ui-debug.log
