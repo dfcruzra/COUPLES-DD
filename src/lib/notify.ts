@@ -14,9 +14,10 @@ Notifications.setNotificationHandler({
   handleNotification: async () => ({ shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false }),
 });
 
-export type PushResult = 'ok' | 'denied' | 'unsupported' | 'no-project' | 'error';
+export type PushResult = 'locals-only' | 'ok' | 'denied' | 'unsupported' | 'no-project' | 'error';
 const EXPO_PUSH = 'https://exp.host/--/api/v2/push/send';
 const expoToken = (v: unknown): v is string => typeof v === 'string' && /^(Expo|Exponent)PushToken\[[A-Za-z0-9_-]+\]$/.test(v);
+export const remotePushEnabled = () => Constants.expoConfig?.extra?.remotePushEnabled === true;
 const projectId = () => Constants.expoConfig?.extra?.eas?.projectId ?? Constants.easConfig?.projectId;
 let lastToken: string | null = null;
 
@@ -28,12 +29,17 @@ async function ensureChannel() {
 }
 
 /** Pide permiso (una vez; si fue denegado no insiste) y registra el token Expo de este dispositivo en la pareja. */
-export async function registerPush(cid: string, uid: string): Promise<PushResult> {
+export async function requestLocalNotifications() {
+  await ensureChannel();
+  const permission = await Notifications.getPermissionsAsync();
+  return permission.granted || (permission.canAskAgain && (await Notifications.requestPermissionsAsync()).granted);
+}
+
+export async function registerPush(cid: string, uid: string, requestPermission = false): Promise<PushResult> {
   try {
-    await ensureChannel();
-    let { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') ({ status } = await Notifications.requestPermissionsAsync());
-    if (status !== 'granted') return 'denied';
+    if (requestPermission && !(await requestLocalNotifications())) return 'denied';
+    if (!remotePushEnabled()) return 'locals-only';
+    if (!(await Notifications.getPermissionsAsync()).granted) return 'denied';
     if (!Device.isDevice) return 'unsupported'; // locales sí funcionan en emulador; el token remoto no
     const pid = projectId();
     if (!pid) return 'no-project';
@@ -51,7 +57,7 @@ export async function registerPush(cid: string, uid: string): Promise<PushResult
 /** Quita el token de este dispositivo (evita que otra cuenta en el mismo teléfono reciba avisos ajenos). */
 export async function unregisterPush(cid: string, uid: string) {
   let token = lastToken;
-  if (!token && Device.isDevice && projectId()) token = (await Notifications.getExpoPushTokenAsync({ projectId: projectId() }).catch(() => null))?.data ?? null;
+  if (!token && remotePushEnabled() && Device.isDevice && projectId()) token = (await Notifications.getExpoPushTokenAsync({ projectId: projectId() }).catch(() => null))?.data ?? null;
   if (!token) return;
   if (auth.currentUser?.uid !== uid) return;
   await setDoc(doc(db, 'couples', cid, 'devices', uid), { tokens: arrayRemove(token), updatedAt: serverTimestamp() }, { merge: true });
@@ -63,6 +69,7 @@ export async function unregisterPush(cid: string, uid: string) {
  * El API de Expo no exige credenciales mientras la "seguridad mejorada" del proyecto esté desactivada (por defecto).
  */
 export async function pushTo(tokens: string[], route: string) {
+  if (!remotePushEnabled()) return;
   const valid = tokens.filter(expoToken);
   if (!valid.length) return;
   try {
@@ -80,11 +87,10 @@ let queue: Promise<unknown> = Promise.resolve();
 /** Reemplaza TODAS las notificaciones locales de COUPLES por el plan dado. Serializado para no pisarse. */
 export function applyReminders(plan: Reminder[]): Promise<number> {
   const job = queue.then(async () => {
-    const { status } = await Notifications.getPermissionsAsync();
-    if (status !== 'granted') return 0;
-    await ensureChannel();
     const all = await Notifications.getAllScheduledNotificationsAsync();
     await Promise.all(all.filter((n) => isOurs(n.identifier)).map((n) => Notifications.cancelScheduledNotificationAsync(n.identifier)));
+    if (!plan.length || !(await Notifications.getPermissionsAsync()).granted) return 0;
+    await ensureChannel();
     let n = 0;
     for (const r of plan) {
       try {

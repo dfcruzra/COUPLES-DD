@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { ActivityIndicator } from 'react-native';
 import { Btn, Muted, Screen, c } from '../../components/ui';
@@ -6,9 +7,8 @@ import { CoupleProvider, PersonalProvider, usePair, useWorkspace } from '../../l
 import { WorkspaceMode } from '../../lib/workspaceMode';
 import { usePush } from '../../lib/notify';
 import { useReminders } from '../../lib/useReminders';
-import { useWidgetSync } from '../../lib/widgetSync';
+import { clearWidget, useWidgetSync } from '../../lib/widgetSync';
 import { LogoutButton } from '../../components/LogoutButton';
-import { useState } from 'react';
 
 export default function AppLayout() {
   const { profile, user, profileError, retryProfile } = useAuth();
@@ -35,7 +35,7 @@ function Shell() {
   const { user, profile } = useAuth();
   const pair = usePair();
   const [privateMode, setPrivateMode] = useState(false);
-  const canUsePair = !!pair && pair.ready && pair.members.length === 2 && !pair.closed && !pair.gone;
+  const canUsePair = !!pair && pair.ready && !pair.failed && pair.members.length === 2 && !pair.closed && !pair.gone;
   const personal = !canUsePair || privateMode;
   const children = <WorkspaceMode.Provider value={{ canUsePair, setPrivateMode }}>
     <WorkspaceScreens key={personal ? 'personal' : pair.id} />
@@ -47,6 +47,7 @@ function Shell() {
 
 function CoupleServices() {
   useWidgetSync();
+  useEffect(() => () => { void clearWidget(); }, []);
   return null;
 }
 

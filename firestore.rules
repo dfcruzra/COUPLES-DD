@@ -7,7 +7,7 @@ service cloud.firestore {
     function coupleDoc(cid) { return get(/databases/$(db)/documents/couples/$(cid)).data; }
     function activeMemberAfter(cid) {
       let after = getAfter(/databases/$(db)/documents/couples/$(cid)).data;
-      return request.auth.uid in after.members && after.get('closed', false) == false;
+      return request.auth.uid in after.members && after.get('closed', false) == false && eligiblePair(after);
     }
     function linksInBatch(cid) {
       let p = /databases/$(db)/documents/users/$(request.auth.uid);
@@ -24,6 +24,13 @@ service cloud.firestore {
       return !exists(/databases/$(db)/documents/couples/$(cid))
         || coupleDoc(cid).get('closed', false) == true
         || !(request.auth.uid in members(cid));
+    }
+    function blocked(a, b) {
+      return exists(/databases/$(db)/documents/users/$(a)/blocked/$(b))
+        || exists(/databases/$(db)/documents/users/$(b)/blocked/$(a));
+    }
+    function eligiblePair(d) {
+      return d.members.size() == 1 || (d.members.size() == 2 && !blocked(d.members[0], d.members[1]));
     }
     function str(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
     function optStr(v, max) { return v == null || (v is string && v.size() <= max); }
@@ -57,6 +64,42 @@ service cloud.firestore {
       allow delete: if signed() && request.auth.uid == uid && resource.data.coupleId == null;
     }
 
+    // El titular puede ver y quitar sus bloques. Crearlos requiere cerrar un vínculo real.
+    match /users/{uid}/blocked/{other} {
+      function wasPartner(cid) {
+        let p = /databases/$(db)/documents/couples/$(cid);
+        let next = getAfter(p).data;
+        return uid != other && uid in next.members && other in next.members
+          && next.get('closed', false) == true && profileLinked(cid);
+      }
+      allow read, delete: if verified() && request.auth.uid == uid;
+      allow create: if verified() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['coupleId', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && str(request.resource.data.coupleId, 40) && wasPartner(request.resource.data.coupleId);
+    }
+
+    // Canje mínimo para moderación manual desde Firebase Console. No legible por la pareja.
+    match /safetyReports/{uid}/items/{id} {
+      function reportIsFromRelationship(d) {
+        return str(d.coupleId, 40) && member(d.coupleId) && profileLinked(d.coupleId)
+          && d.reportedUid != uid && d.reportedUid in members(d.coupleId);
+      }
+      function matchesMessage(d) {
+        let m = get(/databases/$(db)/documents/couples/$(d.coupleId)/messages/$(d.messageId)).data;
+        return m.fromUid == d.reportedUid && m.toUid == uid && m.text == d.messageText;
+      }
+      allow read, delete: if verified() && request.auth.uid == uid;
+      allow create: if verified() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['coupleId', 'reportedUid', 'createdAt', 'messageId', 'messageText'])
+        && request.resource.data.createdAt == request.time
+        && id == request.resource.data.coupleId + '-' + (request.resource.data.messageId == null ? 'vinculo' : request.resource.data.messageId)
+        && reportIsFromRelationship(request.resource.data)
+        && ((request.resource.data.messageId == null && request.resource.data.messageText == null)
+          || (str(request.resource.data.messageId, 80) && str(request.resource.data.messageText, 500)
+            && matchesMessage(request.resource.data)));
+    }
+
     // ---------- Pareja ----------
     // El ID del documento ES el código de invitación (10 caracteres aleatorios, ver src/lib/invite.ts).
     match /couples/{cid} {
@@ -73,6 +116,7 @@ service cloud.firestore {
         (resource.data.members.size() == 1
           && !(request.auth.uid in resource.data.members)
           && resource.data.get('closed', false) == false
+          && !blocked(resource.data.members[0], request.auth.uid)
           && changed(['members'])
           && request.resource.data.members == resource.data.members.concat([request.auth.uid])
           && linksInBatch(cid))

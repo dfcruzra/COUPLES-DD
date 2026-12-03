@@ -18,3 +18,5 @@ ui-debug.log
 *.p12
 *.p8
 credentials.json
+*.mobileprovision
+*.cer

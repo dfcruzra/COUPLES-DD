@@ -14,3 +14,7 @@ dist/
 *.p12
 *.p8
 credentials.json
+*.mobileprovision
+*.cer
+google-services.json
+GoogleService-Info.plist

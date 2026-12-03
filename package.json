@@ -53,7 +53,10 @@
     "bundle:android": "expo export --platform android --output-dir .tmp-export",
     "bundle:ios": "expo export --platform ios --output-dir .tmp-export",
     "deploy:rules": "firebase deploy --only firestore:rules,firestore:indexes",
-    "lint:rules": "eslint -c eslint.rules.config.mjs --no-warn-ignored firestore.rules"
+    "lint:rules": "eslint -c eslint.rules.config.mjs --no-warn-ignored firestore.rules",
+    "release:check": "node scripts/release-preflight.mjs",
+    "native:id": "node scripts/native-id.mjs",
+    "eas-build-pre-install": "node scripts/release-preflight.mjs"
   },
   "private": true,
   "overrides": {

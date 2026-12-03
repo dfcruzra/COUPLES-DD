@@ -1,5 +1,12 @@
 # Cambios de COUPLES
 
+## Preparación de instalación y tiendas
+
+- Validación de Firebase/EAS antes de iniciar cada compilación; separación de push opcional, recordatorios locales y firmas de prueba/tienda.
+- Configuración reproducible del target de widgets iOS y comprobación nativa manual en Actions.
+- Mejoras de separación, bloqueo y recepción privada de reportes, sin exigir Blaze.
+- Guía exacta para PowerShell, más checklist de privacidad, soporte y distribución.
+
 ## Rama codex/couples-final
 
 - Navegación protegida, recuperación del perfil y cierre de sesión sin esperar indefinidamente a Firestore.

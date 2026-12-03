@@ -13,7 +13,8 @@ npm run bundle:android
 npm run bundle:ios
 ```
 
-- [Configuración manual pendiente](FINAL_SETUP.md)
+- [Paso a paso en PowerShell: APK, AAB e iPhone](RELEASE_WINDOWS.md)
+- [Configuración manual pendiente](FINAL_SETUP.md) y [checklist de tiendas](STORE_CHECKLIST.md)
 - [Compilación e instalación](BUILD_GUIDE.md)
 - [Arquitectura](ARCHITECTURE.md) y [seguridad](SECURITY.md)
 - [Auditoría](AUDIT_REPORT.md), [pruebas](TEST_REPORT.md) y [cambios](CHANGELOG.md)

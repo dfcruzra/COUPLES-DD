@@ -12,7 +12,9 @@
       "icon": "./assets/images/icon.png",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
-      }
+      },
+      "buildNumber": "1",
+      "supportsTablet": false
     },
     "android": {
       "package": "com.tuorg.nido",
@@ -26,7 +28,8 @@
         "RECEIVE_BOOT_COMPLETED",
         "POST_NOTIFICATIONS",
         "VIBRATE"
-      ]
+      ],
+      "versionCode": 1
     },
     "plugins": [
       "expo-router",
@@ -53,7 +56,7 @@
             {
               "name": "NidoWidget",
               "displayName": "COUPLES",
-              "description": "Uniforme de hoy y mañana, horarios y último mensaje",
+              "description": "Uniforme de hoy y ma\u00f1ana, horarios y \u00faltimo mensaje",
               "ios": {
                 "supportedFamilies": [
                   "systemSmall",
