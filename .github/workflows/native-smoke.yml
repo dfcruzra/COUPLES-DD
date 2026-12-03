@@ -14,6 +14,9 @@ on:
         default: both
 permissions:
   contents: read
+concurrency:
+  group: couples-native-${{ github.ref }}
+  cancel-in-progress: true
 env:
   EXPO_NO_TELEMETRY: '1'
   EXPO_PUBLIC_FB_API_KEY: ci-only
@@ -47,7 +50,22 @@ jobs:
           npm run release:check -- --ci
           npx expo prebuild --no-install --platform android
       - name: Install Android SDK components
-        run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk"
+          manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$manager" ]; then
+            archive="$RUNNER_TEMP/android-commandline.zip"
+            curl --fail --location --retry 3 -o "$archive" https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $archive" | sha256sum -c -
+            unzip -q "$archive" -d "$RUNNER_TEMP/android-tools"
+            mkdir -p "$sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$sdk/cmdline-tools/pinned"
+            manager="$sdk/cmdline-tools/pinned/bin/sdkmanager"
+          fi
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses) > /dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
       - name: Compile APK and AAB with test signing
         working-directory: android
         run: ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease -PreactNativeArchitectures=arm64-v8a
