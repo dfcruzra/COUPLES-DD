@@ -1,0 +1,49 @@
+name: COUPLES checks
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: couples-checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_PUBLIC_FB_API_KEY: ci-only
+      EXPO_PUBLIC_FB_AUTH_DOMAIN: demo-nido.firebaseapp.com
+      EXPO_PUBLIC_FB_PROJECT_ID: demo-nido
+      EXPO_PUBLIC_FB_SENDER_ID: '000000000000'
+      EXPO_PUBLIC_FB_APP_ID: '1:000000000000:web:0000000000000000'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install from lockfile
+        run: npm ci
+      - name: TypeScript, lint and unit tests
+        run: npm run check
+      - name: Validate Expo configuration
+        run: |
+          npx expo config --type introspect --json > /tmp/couples-config.json
+          npx expo-doctor
+      - name: Auth and Firestore emulators (demo project)
+        run: |
+          npm install --global firebase-tools@15.38.1
+          npm run test:rules
+      - name: Verify Metro bundles
+        run: |
+          npm run bundle:android
+          npm run bundle:ios
+      - name: Check production dependencies
+        run: npm audit --omit=dev --audit-level=high
