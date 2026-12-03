@@ -1,0 +1,122 @@
+name: COUPLES native smoke (demo)
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Target to compile without personal credentials
+        type: choice
+        options:
+          - android
+          - ios
+          - both
+        default: both
+permissions:
+  contents: read
+concurrency:
+  group: couples-native-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  EXPO_NO_TELEMETRY: '1'
+  EXPO_PUBLIC_FB_API_KEY: ci-only
+  EXPO_PUBLIC_FB_AUTH_DOMAIN: demo-nido.firebaseapp.com
+  EXPO_PUBLIC_FB_PROJECT_ID: demo-nido
+  EXPO_PUBLIC_FB_SENDER_ID: '000000000000'
+  EXPO_PUBLIC_FB_APP_ID: '1:000000000000:web:0000000000000000'
+  COUPLES_ENABLE_REMOTE_PUSH: '0'
+jobs:
+  android:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.platform != 'ios') ||
+      (github.event_name == 'pull_request' && !github.event.repository.private &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'codex/couples-build-ready')
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: temurin
+      - name: Install and generate Android
+        run: |
+          npm ci
+          npm run release:check -- --ci
+          npx expo prebuild --no-install --platform android
+      - name: Install Android SDK components
+        run: |
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$RUNNER_TEMP/android-sdk}}"
+          mkdir -p "$sdk"
+          manager="$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' -type f 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$manager" ]; then
+            archive="$RUNNER_TEMP/android-commandline.zip"
+            curl --fail --location --retry 3 -o "$archive" https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip
+            echo "7ec965280a073311c339e571cd5de778b9975026cfcbe79f2b1cdcb1e15317ee  $archive" | sha256sum -c -
+            unzip -q "$archive" -d "$RUNNER_TEMP/android-tools"
+            mkdir -p "$sdk/cmdline-tools"
+            mv "$RUNNER_TEMP/android-tools/cmdline-tools" "$sdk/cmdline-tools/pinned"
+            manager="$sdk/cmdline-tools/pinned/bin/sdkmanager"
+          fi
+          (set +o pipefail; yes | "$manager" --sdk_root="$sdk" --licenses) > /dev/null
+          "$manager" --sdk_root="$sdk" 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006' 'cmake;3.22.1'
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$sdk" "$sdk" >> "$GITHUB_ENV"
+      - name: Compile APK and AAB with test signing
+        working-directory: android
+        run: ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease -PreactNativeArchitectures=arm64-v8a
+      - name: Verify test APK and page alignment
+        run: |
+          test -s android/app/build/outputs/apk/release/app-release.apk
+          test -s android/app/build/outputs/bundle/release/app-release.aab
+          tools="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)"
+          "$tools/apksigner" verify android/app/build/outputs/apk/release/app-release.apk
+          "$tools/zipalign" -c -P 16 -v 4 android/app/build/outputs/apk/release/app-release.apk
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: COUPLES-Android-ARM64-DEMO-not-for-store
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
+  ios:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.platform != 'android') ||
+      (github.event_name == 'pull_request' && !github.event.repository.private &&
+       github.event.pull_request.head.repo.full_name == github.repository &&
+       github.head_ref == 'codex/couples-build-ready')
+    runs-on: macos-26
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install and generate iOS
+        run: |
+          npm ci
+          npm run release:check -- --ci --ios
+          npx expo prebuild --no-install --platform ios
+          cd ios
+          pod install
+      - name: Compile for iOS Simulator, without Apple signing
+        run: |
+          xcodebuild -version
+          set -o pipefail
+          xcodebuild -workspace ios/COUPLES.xcworkspace -scheme COUPLES -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath .ios-smoke CODE_SIGNING_ALLOWED=NO build > ios-build.log 2>&1 || { tail -150 ios-build.log; exit 1; }
+          test -d .ios-smoke/Build/Products/Release-iphonesimulator/COUPLES.app
+          ditto -c -k --keepParent .ios-smoke/Build/Products/Release-iphonesimulator/COUPLES.app COUPLES-iOS-Simulator-DEMO.zip
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: COUPLES-iOS-Simulator-DEMO-not-for-iPhone
+          path: COUPLES-iOS-Simulator-DEMO.zip
+          if-no-files-found: error
+          retention-days: 7

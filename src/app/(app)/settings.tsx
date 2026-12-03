@@ -1,16 +1,18 @@
 import { router } from 'expo-router';
 import * as Notifications from 'expo-notifications';
-import { doc, setDoc, updateDoc } from 'firebase/firestore';
-import { useEffect, useState } from 'react';
+import { collection, deleteDoc, doc, setDoc, updateDoc } from 'firebase/firestore';
+import { useEffect, useMemo, useState } from 'react';
 import { Alert, Linking } from 'react-native';
 import { Btn, Card, Chip, Err, H2, Input, Muted, P, Row, Screen, Toggle, useAsync } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { useWorkspace } from '../../lib/couple';
+import { useQuery } from '../../lib/db';
 import { db } from '../../lib/firebase';
 import { useUnlinkError } from '../../lib/flags';
-import { registerPush } from '../../lib/notify';
+import { registerPush, remotePushEnabled, requestLocalNotifications } from '../../lib/notify';
 import { deleteAccount, unlinkCouple } from '../../lib/pairing';
 import { PREF_LABELS, Prefs, setPref, usePrefs } from '../../lib/prefs';
+import { PublicPolicyLinks } from '../../components/PublicPolicyLinks';
 import { LogoutButton } from '../../components/LogoutButton';
 import { todayKey } from '../../lib/time';
 import { UNIFORMS, offsetFor, uniformIndex } from '../../lib/uniform';
@@ -19,6 +21,8 @@ export default function Settings() {
   const { user, profile } = useAuth();
   const { personal, uid, id, me, ref, offset } = useWorkspace();
   const { prefs } = usePrefs();
+  const blockedQuery = useMemo(() => collection(db, 'users', uid, 'blocked'), [uid]);
+  const { data: blocked } = useQuery<{ createdAt?: { toDate(): Date } }>(blockedQuery);
   const [name, setName] = useState(me?.displayName ?? '');
   const [info, setInfo] = useState('');
   const [perm, setPerm] = useState('');
@@ -60,20 +64,34 @@ export default function Settings() {
         <Btn kind="mist" label={perm === 'denied' ? 'Abrir ajustes del teléfono' : 'Activar / reintentar permisos'} busy={asking} onPress={async () => {
           if (perm === 'denied') { Linking.openSettings(); return; }
           setAsking(true);
-          const r = personal ? (await Notifications.requestPermissionsAsync()).status === 'granted' ? 'ok' : 'denied' : await registerPush(id, uid);
-          setAsking(false);
-          setInfo(r === 'ok' ? (personal ? 'Recordatorios personales activados ✓' : 'Avisos locales y remotos activados ✓') : r === 'denied' ? 'Permiso denegado: actívalo en los ajustes del teléfono.'
-            : r === 'no-project' ? 'Avisos locales activos. Para avisos de tu pareja falta el projectId de EAS (ejecuta "eas init").'
-            : r === 'unsupported' ? 'Avisos locales activos. Los avisos remotos requieren un teléfono físico.' : 'No se pudo registrar el dispositivo. Reintenta.');
+          try {
+            const r = personal ? await requestLocalNotifications() ? 'locals-only' : 'denied' : await registerPush(id, uid, true);
+            setInfo(r === 'ok' ? 'Recordatorios y avisos de pareja activados ✓'
+              : r === 'locals-only' ? 'Recordatorios en este teléfono activados ✓'
+              : r === 'denied' ? 'Permiso denegado: actívalo en los ajustes del teléfono.'
+              : r === 'no-project' ? 'Recordatorios activos. Faltan los datos de Expo para los avisos de pareja.'
+              : r === 'unsupported' ? 'Recordatorios activos. Los avisos de pareja requieren un teléfono físico.'
+              : 'No se pudo registrar el dispositivo. Reintenta.');
+          } catch {
+            setInfo('No se pudo consultar el permiso de notificaciones.');
+          } finally { setAsking(false); }
         }} />
         {info ? <P>{info}</P> : null}
         {(Object.keys(PREF_LABELS) as (keyof Prefs)[]).map((k) => <Toggle key={k} label={PREF_LABELS[k]} value={prefs[k]} onChange={(v) => setPref(k, v)} />)}
-        <Muted>Los recordatorios se programan en este teléfono para los próximos 7 días y se actualizan al abrir la app.{!personal && ' Para los avisos compartidos, ambas personas necesitan la app con avisos activos.'}</Muted>
+        <Muted>Los recordatorios se programan en este teléfono para los próximos 7 días y se actualizan al abrir la app.{!personal && remotePushEnabled() && ' Para los avisos compartidos, ambas personas necesitan la app con avisos activos.'}</Muted>
       </Card>
       <Card>
         <H2>Privacidad y cuenta</H2>
         <Muted>{personal ? 'Los datos personales solo son accesibles desde tu cuenta.' : 'Las notas y los recuerdos compartidos se guardan aparte de tu espacio personal.'}</Muted>
         {personal ? <Btn kind="ghost" label="Vinculación" onPress={() => router.navigate('/pair')} /> : <Btn kind="ghost" label="Desvincular pareja" onPress={confirmUnlink} /> }
+        {blocked.map((entry) => (
+          <Btn key={entry.id} kind="ghost" label={entry.createdAt ? 'Quitar bloqueo del ' + entry.createdAt.toDate().toLocaleDateString('es-CO') : 'Quitar bloqueo'}
+            onPress={() => Alert.alert('¿Quitar bloqueo?', 'No se recuperará el vínculo anterior. Para un vínculo nuevo necesitarán otra invitación.', [
+              { text: 'Cancelar', style: 'cancel' },
+              { text: 'Quitar bloqueo', onPress: () => run(() => deleteDoc(doc(db, 'users', uid, 'blocked', entry.id))) },
+            ])} />
+        ))}
+        <PublicPolicyLinks />
         <LogoutButton label="Cerrar sesión" coupleId={profile?.coupleId} />
       </Card>
       <Card tint="#FBF1F2">

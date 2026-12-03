@@ -277,3 +277,67 @@ describe('espacio personal', () => {
     await assertSucceeds(getDoc(task));
   });
 });
+
+test('cancelar una invitación sola invalida el código y permite crear otra sin borrar el espacio personal', async () => {
+  const db = as('w');
+  const id = 'WAITING234';
+  const pair = doc(db, 'couples', id);
+  const profile = doc(db, 'users', 'w');
+  const task = doc(db, 'personal/w/tasks/keep');
+  await assertSucceeds(setDoc(task, {
+    authorUid: 'w', description: 'Conservar', dueDate: null, isShared: false, done: false, createdAt: serverTimestamp(),
+  }));
+  await assertSucceeds(updateDoc(pair, { closed: true, closedBy: 'w' }));
+  const n = N();
+  const join = writeBatch(n);
+  join.update(doc(n, 'couples', id), { members: ['w', 'n'] });
+  join.update(doc(n, 'users', 'n'), { coupleId: id });
+  await assertFails(join.commit());
+  await assertSucceeds(updateDoc(pair, { cleanupDone: arrayUnion('w') }));
+  await assertSucceeds(deleteDoc(pair));
+  await assertSucceeds(updateDoc(profile, { coupleId: null }));
+  await assertSucceeds(getDoc(task));
+  const next = writeBatch(db);
+  next.set(doc(db, 'couples', 'QRSTUVWXY2'), { members: ['w'], createdAt: serverTimestamp() });
+  next.update(profile, { coupleId: 'QRSTUVWXY2' });
+  await assertSucceeds(next.commit());
+});
+
+test('bloquear requiere cerrar un vínculo real y bloquea nuevas invitaciones en ambos sentidos', async () => {
+  const a = A(), b = B();
+  const block = doc(a, 'users/a/blocked/b');
+  const details = { coupleId: C, createdAt: serverTimestamp() };
+  await assertFails(setDoc(block, details));
+  const batch = writeBatch(a);
+  batch.update(doc(a, P), { closed: true, closedBy: 'a' });
+  batch.set(block, details);
+  await assertSucceeds(batch.commit());
+  await assertFails(getDoc(doc(b, 'users/a/blocked/b')));
+  await assertSucceeds(updateDoc(doc(a, 'users/a'), { coupleId: null }));
+  await assertSucceeds(updateDoc(doc(b, 'users/b'), { coupleId: null }));
+  for (const [owner, ouid, guest, guid, cid] of [[a, 'a', b, 'b', 'QRSTUVWXY2'], [b, 'b', a, 'a', 'QRSTUVWXY3']] as const) {
+    const create = writeBatch(owner);
+    create.set(doc(owner, 'couples', cid), { members: [ouid], createdAt: serverTimestamp() });
+    create.update(doc(owner, 'users', ouid), { coupleId: cid });
+    await assertSucceeds(create.commit());
+    const join = writeBatch(guest);
+    join.update(doc(guest, 'couples', cid), { members: [ouid, guid] });
+    join.update(doc(guest, 'users', guid), { coupleId: cid });
+    await assertFails(join.commit());
+    await assertSucceeds(updateDoc(doc(owner, 'couples', cid), { closed: true, closedBy: ouid }));
+    await assertSucceeds(updateDoc(doc(owner, 'users', ouid), { coupleId: null }));
+  }
+  await assertSucceeds(deleteDoc(block));
+});
+
+test('reportes: solo la cuenta vinculada registra un mensaje recibido y no puede falsificar el texto', async () => {
+  const a = A(), b = B(), o = O();
+  await assertSucceeds(setDoc(doc(a, `${P}/messages/m1`), msg()));
+  const details = { coupleId: C, reportedUid: 'a', messageId: 'm1', messageText: 'hola', createdAt: serverTimestamp() };
+  await assertFails(setDoc(doc(b, `safetyReports/b/items/${C}-m1`), { ...details, messageText: 'texto inventado' }));
+  await assertFails(setDoc(doc(o, `safetyReports/o/items/${C}-m1`), details));
+  const good = doc(b, `safetyReports/b/items/${C}-m1`);
+  await assertSucceeds(setDoc(good, details));
+  await assertFails(getDoc(doc(a, `safetyReports/b/items/${C}-m1`)));
+  await assertSucceeds(deleteDoc(good));
+});

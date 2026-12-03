@@ -7,3 +7,7 @@ Al cerrar un vínculo se impiden nuevas escrituras compartidas. Los integrantes 
 El push directo vía Expo es opcional y de mejor esfuerzo. Lleva un aviso genérico, no texto del chat ni nombres. Una salida sin conexión no garantiza quitar el token remoto al instante. No se incluyen credenciales de envío en la app; un esquema de notificaciones autenticadas de extremo a extremo requeriría un servicio de confianza que no se añade aquí. No usar estos avisos para información sensible; se pueden desactivar desde el sistema.
 
 Se revisaron nombres de archivos en el historial disponible y patrones usuales de credenciales sin imprimir coincidencias. Es una revisión acotada, no una certificación.
+
+## Controles de convivencia
+
+Un bloqueo que cierra la relación se confirma en el mismo lote y se verifica en el servidor al volver a intentar vincularse. Reportar un mensaje exige confirmación y solo incluye el texto seleccionado y las referencias mínimas; el servidor comprueba que lo envió el otro miembro. No se revela el reporte al otro integrante. Se eliminan los bloqueos y reportes escritos por la cuenta al eliminarla desde COUPLES, no los reportes que hayan hecho otras personas. El soporte y la moderación los opera la persona responsable del proyecto.

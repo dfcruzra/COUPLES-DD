@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import { EmailAuthProvider, User, deleteUser, reauthenticateWithCredential } from 'firebase/auth';
-import { Query, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Query, arrayUnion, collection, deleteDoc, doc, getDoc, getDocFromServer, getDocsFromServer, limit, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { flags, setUnlinkError, setUnlinking } from './flags';
 import { CODE_RE, makeInviteCode } from './invite';
 import { db } from './firebase';
@@ -49,7 +49,7 @@ const WIPE = ['messages', 'schedules', 'diary', 'memories', 'plans', 'milestones
 
 async function drain(q: Query) {
   for (;;) {
-    const s = await getDocs(query(q, limit(100)));
+    const s = await getDocsFromServer(query(q, limit(100)));
     if (s.empty) return;
     const b = writeBatch(db);
     s.docs.forEach((d) => b.delete(d.ref));
@@ -64,7 +64,7 @@ async function wipe(cid: string, uid: string) {
   await drain(query(c('tasks'), where('authorUid', '==', uid)));
   // Cápsulas: la metadata la ven ambos; el cuerpo se borra por ID (las reglas no exigen leerlo).
   for (;;) {
-    const s = await getDocs(query(c('capsules'), limit(100)));
+    const s = await getDocsFromServer(query(c('capsules'), limit(100)));
     if (s.empty) break;
     const b = writeBatch(db);
     s.docs.forEach((d) => { b.delete(doc(db, 'couples', cid, 'capsuleBodies', d.id)); b.delete(d.ref); });
@@ -78,39 +78,70 @@ async function wipe(cid: string, uid: string) {
  * Desvincula: cierra la pareja (para que la otra persona lo sepa), borra los datos compartidos, y
  * el ÚLTIMO integrante en salir elimina el documento de la pareja. Idempotente: se puede reintentar.
  */
-export async function unlinkCouple(cid: string, uid: string) {
+let runningUnlink: { key: string; work: Promise<void> } | undefined;
+
+export function unlinkCouple(cid: string, uid: string): Promise<void> {
+  const key = uid + ':' + cid;
+  if (runningUnlink?.key === key) return runningUnlink.work;
+  if (runningUnlink) return Promise.reject(new Error('Hay otra desvinculación en curso.'));
+  const work = performUnlink(cid, uid).finally(() => { runningUnlink = undefined; });
+  runningUnlink = { key, work };
+  return work;
+}
+
+async function performUnlink(cid: string, uid: string) {
   setUnlinkError('');
   setUnlinking(true);
+  const cref = doc(db, 'couples', cid);
+  const read = async () => {
+    try {
+      const snap = await getDocFromServer(cref);
+      return snap.exists() ? snap.data() : null;
+    } catch (error) {
+      if (code(error) !== 'permission-denied') throw error;
+      return null;
+    }
+  };
+
   try {
-    const cref = doc(db, 'couples', cid);
-    let d: { closed?: boolean } | null = null;
-    try { const s = await getDoc(cref); d = s.exists() ? s.data() : null; }
-    catch (e) { if (code(e) !== 'permission-denied') throw e; }
-    if (d) {
-      if (!d.closed) await updateDoc(cref, { closed: true, closedBy: uid });
-      await wipe(cid, uid);
-      // Cada integrante confirma su propia limpieza. No borres el padre mientras su
-      // contraparte todavía necesita acceso para eliminar sus tareas privadas.
+    let pair = await read();
+    if (pair && !pair.closed) {
+      try { await updateDoc(cref, { closed: true, closedBy: uid }); }
+      catch (error) {
+        if (code(error) !== 'permission-denied') throw error;
+        // Si ambos confirman simultáneamente, la segunda escritura no puede cambiar al iniciador.
+        pair = await read();
+        if (pair && !pair.closed) throw error;
+      }
+    }
+    if (pair) {
       try {
+        await wipe(cid, uid);
         await updateDoc(cref, { cleanupDone: arrayUnion(uid) });
-        const fresh = await getDoc(cref);
-        const members = fresh.get('members') as string[] | undefined;
-        const cleaned = fresh.get('cleanupDone') as string[] | undefined;
-        if (members?.every((m) => cleaned?.includes(m))) await deleteDoc(cref);
+        const fresh = await read();
+        const members = fresh?.members as string[] | undefined;
+        const cleaned = fresh?.cleanupDone as string[] | undefined;
+        if (members?.every((member) => cleaned?.includes(member))) await deleteDoc(cref);
       } catch (error) {
-        if (code(error) !== 'permission-denied' && code(error) !== 'not-found') throw error;
+        // Solo tratamos un permiso como finalización si el vínculo ya no se puede leer.
+        if (!['permission-denied', 'not-found'].includes(code(error) ?? '') || await read()) throw error;
       }
     }
     await updateDoc(userRef(uid), { coupleId: null });
-  } catch (e) {
-    setUnlinkError(code(e) === 'permission-denied' ? 'No se pudo borrar (permiso denegado). Verifica tu conexión e inténtalo de nuevo.' : ((e as Error)?.message ?? 'No se pudo desvincular. Inténtalo de nuevo.'));
-    throw e;
+    await clearLocalReminders();
+  } catch (error) {
+    setUnlinkError(code(error) === 'unavailable' ? 'No hay conexión. Reintenta para continuar la desvinculación.'
+      : 'No se terminó la desvinculación. Reintenta desde Vinculación.');
+    throw error;
   } finally { setUnlinking(false); }
 }
 
 /** Solo suelta el vínculo del perfil (la pareja ya no existe). No borra nada. */
 export async function abandonLink(cid: string, uid: string) {
-  const alive = await getDoc(doc(db, 'couples', cid)).then((s) => s.exists()).catch((e) => (code(e) === 'permission-denied' ? false : true));
+  const alive = await getDocFromServer(doc(db, 'couples', cid)).then((s) => s.exists()).catch((e) => {
+    if (code(e) === 'permission-denied') return false;
+    throw e;
+  });
   if (alive) throw new Error('La pareja sigue activa. Revisa tu conexión y reintenta.');
   await updateDoc(userRef(uid), { coupleId: null });
 }
@@ -126,6 +157,8 @@ export async function deleteAccount(user: User, password: string) {
     for (const name of ['tasks', 'schedules', 'diary', 'memories', 'plans', 'milestones', 'settings', 'capsules', 'capsuleBodies']) {
       await drain(collection(db, 'personal', user.uid, name));
     }
+    await drain(collection(db, 'users', user.uid, 'blocked'));
+    await drain(collection(db, 'safetyReports', user.uid, 'items'));
     await deleteDoc(userRef(user.uid));
     await clearLocalReminders();
     clearWidget();
