@@ -1,4 +1,4 @@
-import { ReactNode, useState } from 'react';
+import { ReactNode, useRef, useState } from 'react';
 import { ActivityIndicator, KeyboardAvoidingView, Platform, Pressable, ScrollView, Switch, Text, TextInput, TextInputProps, View, ViewStyle } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -72,14 +72,27 @@ const M: Record<string, string> = {
   'auth/invalid-email': 'Correo inválido',
   'auth/network-request-failed': 'Sin conexión',
   'auth/too-many-requests': 'Demasiados intentos, espera un momento',
+  'auth/requires-recent-login': 'Vuelve a iniciar sesión antes de cambiar tu cuenta.',
+  'permission-denied': 'No hay permiso para hacer este cambio. Comprueba tu cuenta y vuelve a intentarlo.',
+  'unavailable': 'No hay conexión con el servicio. Vuelve a intentarlo.',
+  'not-found': 'Ese dato ya no está disponible.',
 };
 
 export function useAsync() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const running = useRef(false);
   const run = async (f: () => Promise<unknown>) => {
+    if (running.current) return;
+    running.current = true;
     setBusy(true); setErr('');
-    try { await f(); } catch (e: any) { setErr(M[e?.code] ?? e?.message ?? 'Error'); } finally { setBusy(false); }
+    try { await f(); }
+    catch (error) {
+      const code = error && typeof error === 'object' && 'code' in error ? String(error.code) : '';
+      const fallback = error instanceof Error && !code ? error.message : 'No se pudo completar la acción.';
+      if (code && !M[code]) console.warn(code);
+      setErr(M[code] ?? fallback);
+    } finally { running.current = false; setBusy(false); }
   };
   return { busy, err, run };
 }

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "Nido",
+    "name": "COUPLES",
     "slug": "nido",
     "scheme": "nido",
     "version": "1.0.0",
@@ -9,7 +9,7 @@
     "icon": "./assets/images/icon.png",
     "ios": {
       "bundleIdentifier": "com.tuorg.nido",
-      "icon": "./assets/expo.icon",
+      "icon": "./assets/images/icon.png",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false
       }
@@ -52,7 +52,7 @@
           "widgets": [
             {
               "name": "NidoWidget",
-              "displayName": "Nido",
+              "displayName": "COUPLES",
               "description": "Uniforme de hoy y mañana, horarios y último mensaje",
               "ios": {
                 "supportedFamilies": [

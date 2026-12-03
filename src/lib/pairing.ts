@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto';
 import { EmailAuthProvider, User, deleteUser, reauthenticateWithCredential } from 'firebase/auth';
-import { Query, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Query, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { flags, setUnlinkError, setUnlinking } from './flags';
 import { CODE_RE, makeInviteCode } from './invite';
 import { db } from './firebase';
@@ -12,28 +12,37 @@ const code = (e: unknown) => (e as { code?: string })?.code;
 
 /** Crea el espacio de pareja. El ID del documento es el código de invitación (las reglas validan formato y unicidad). */
 export async function createCouple(uid: string) {
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < 3; i++) {
     const id = makeInviteCode(Crypto.getRandomBytes);
-    try { await setDoc(doc(db, 'couples', id), { members: [uid], createdAt: serverTimestamp() }); }
-    catch (e) { if (code(e) === 'permission-denied' && i < 4) continue; throw e; } // colisión improbable: otro código
-    await updateDoc(userRef(uid), { coupleId: id });
-    return id;
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'couples', id), { members: [uid], createdAt: serverTimestamp() });
+    batch.update(userRef(uid), { coupleId: id });
+    try {
+      await batch.commit();
+      return id;
+    } catch (e) {
+      if (code(e) !== 'permission-denied') throw e;
+    }
   }
+  throw new Error('No pudimos crear la invitación. Vuelve a abrir la app y comprueba que no tengas una pareja activa.');
 }
 
-/** Une al usuario por código. Las reglas solo dejan entrar si la pareja tiene exactamente 1 miembro. */
+/** Une al usuario por código sin exponer el documento antes de validar la membresía. */
 export async function joinCouple(uid: string, raw: string) {
   const id = raw.trim().toUpperCase();
   if (!CODE_RE.test(id)) throw new Error('Código inválido');
   const cref = doc(db, 'couples', id);
-  try { await updateDoc(cref, { members: arrayUnion(uid) }); }
+  const batch = writeBatch(db);
+  batch.update(cref, { members: arrayUnion(uid) });
+  batch.update(userRef(uid), { coupleId: id });
+  try { await batch.commit(); }
   catch (e) {
-    if (code(e) !== 'permission-denied') throw e;
-    // Reintento tras un corte entre "entrar" y "guardar perfil": si ya soy miembro, solo falta enlazar el perfil.
+    if (code(e) !== 'permission-denied' && code(e) !== 'not-found') throw e;
+    // Recupera membresías creadas por la versión anterior antes de que se interrumpiera su segunda escritura.
     const ok = await getDoc(cref).then((s) => (s.get('members') as string[] | undefined)?.includes(uid) && !s.get('closed')).catch(() => false);
-    if (!ok) throw new Error('Código inválido, o esa pareja ya está completa.');
+    if (!ok) throw new Error('Código inválido o invitación no disponible.');
+    await updateDoc(userRef(uid), { coupleId: id });
   }
-  await updateDoc(userRef(uid), { coupleId: id });
 }
 
 const WIPE = ['messages', 'schedules', 'diary', 'memories', 'plans', 'milestones', 'settings', 'games', 'forest', 'devices'];
@@ -74,14 +83,23 @@ export async function unlinkCouple(cid: string, uid: string) {
   setUnlinking(true);
   try {
     const cref = doc(db, 'couples', cid);
-    let d: { members?: string[]; closed?: boolean; closedBy?: string } | null = null;
+    let d: { closed?: boolean } | null = null;
     try { const s = await getDoc(cref); d = s.exists() ? s.data() : null; }
     catch (e) { if (code(e) !== 'permission-denied') throw e; }
     if (d) {
       if (!d.closed) await updateDoc(cref, { closed: true, closedBy: uid });
       await wipe(cid, uid);
-      const others = (d.members ?? []).filter((m) => m !== uid);
-      if (others.length === 0 || (d.closed && d.closedBy !== uid)) await deleteDoc(cref);
+      // Cada integrante confirma su propia limpieza. No borres el padre mientras su
+      // contraparte todavía necesita acceso para eliminar sus tareas privadas.
+      try {
+        await updateDoc(cref, { cleanupDone: arrayUnion(uid) });
+        const fresh = await getDoc(cref);
+        const members = fresh.get('members') as string[] | undefined;
+        const cleaned = fresh.get('cleanupDone') as string[] | undefined;
+        if (members?.every((m) => cleaned?.includes(m))) await deleteDoc(cref);
+      } catch (error) {
+        if (code(error) !== 'permission-denied' && code(error) !== 'not-found') throw error;
+      }
     }
     await updateDoc(userRef(uid), { coupleId: null });
   } catch (e) {
@@ -105,6 +123,9 @@ export async function deleteAccount(user: User, password: string) {
   try {
     const cid = (await getDoc(userRef(user.uid))).get('coupleId') as string | null | undefined;
     if (cid) await unlinkCouple(cid, user.uid);
+    for (const name of ['tasks', 'schedules', 'diary', 'memories', 'plans', 'milestones', 'settings', 'capsules', 'capsuleBodies']) {
+      await drain(collection(db, 'personal', user.uid, name));
+    }
     await deleteDoc(userRef(user.uid));
     await clearLocalReminders();
     clearWidget();

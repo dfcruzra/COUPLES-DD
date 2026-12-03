@@ -3,28 +3,28 @@ import { useState } from 'react';
 import { Pressable, Text } from 'react-native';
 import { DateField } from '../../components/Dates';
 import { Btn, Card, Empty, Err, H2, Input, Loading, Muted, Row, Screen, Toggle, c, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { useTasks } from '../../lib/data';
 import { fmtLong } from '../../lib/time';
 
 export default function Tasks() {
-  const { col, uid, ref, nameOf } = useCouple();
+  const { personal, col, uid, ref, nameOf } = useWorkspace();
   const { data, loading } = useTasks();
   const [desc, setDesc] = useState('');
   const [due, setDue] = useState<string | null>(null);
   const [shared, setShared] = useState(true);
   const { busy, err, run } = useAsync();
   const add = () => run(async () => {
-    await addDoc(col('tasks'), { authorUid: uid, description: desc.trim(), dueDate: due, isShared: shared, done: false, createdAt: serverTimestamp() });
+    await addDoc(col('tasks'), { authorUid: uid, description: desc.trim(), dueDate: due, isShared: !personal && shared, done: false, createdAt: serverTimestamp() });
     setDesc(''); setDue(null);
   });
   const list = (done: boolean) => data.filter((t) => t.done === done);
   return (
     <Screen scroll noTop>
       <Card>
-        <Input placeholder="Nueva tarea" autoCapitalize="sentences" value={desc} onChangeText={setDesc} />
+        <Input placeholder="Nueva tarea" maxLength={300} autoCapitalize="sentences" value={desc} onChangeText={setDesc} />
         <DateField label="Fecha límite (opcional)" value={due} onChange={setDue} />
-        <Toggle label={shared ? 'Compartida con mi pareja' : 'Privada (solo yo)'} value={shared} onChange={setShared} />
+        {!personal && <Toggle label={shared ? 'Compartida con mi pareja' : 'Privada (solo yo)'} value={shared} onChange={setShared} />}
         <Err>{err}</Err>
         <Btn label="Agregar" busy={busy} disabled={!desc.trim()} onPress={add} />
       </Card>

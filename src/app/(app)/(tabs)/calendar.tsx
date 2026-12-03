@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Text } from 'react-native';
 import { MonthGrid } from '../../../components/MonthGrid';
 import { Btn, Card, Chip, H, H2, Muted, P, Row, Screen, c } from '../../../components/ui';
-import { useCouple } from '../../../lib/couple';
+import { useWorkspace } from '../../../lib/couple';
 import { Task, useTasks } from '../../../lib/data';
 import { Doc } from '../../../lib/db';
 import { holidayName } from '../../../lib/holidays';
@@ -12,7 +12,7 @@ import { MONTHS, addDays, dayId, fmtLong, mondayOf, monthNav, todayKey } from '.
 import { uniformFor } from '../../../lib/uniform';
 
 function DayCard({ k, tasks }: { k: string; tasks: Doc<Task>[] }) {
-  const { uid, partnerUid, partner, schedules, offset } = useCouple();
+  const { personal, uid, partnerUid, partner, schedules, offset } = useWorkspace();
   const u = uniformFor(k, offset);
   const hol = holidayName(k);
   const due = tasks.filter((t) => t.dueDate === k);
@@ -22,14 +22,14 @@ function DayCard({ k, tasks }: { k: string; tasks: Doc<Task>[] }) {
       {hol ? <P>🎉 Festivo: {hol}</P> : null}
       <P>{u.emoji} Uniforme {u.name}</P>
       <P>Tú: {summary(schedules[uid], dayId(k))}</P>
-      <P>{partner?.displayName ?? 'Pareja'}: {summary(schedules[partnerUid], dayId(k))}</P>
+      {!personal && <P>{partner?.displayName ?? 'Pareja'}: {summary(schedules[partnerUid], dayId(k))}</P>}
       {due.map((t) => <Muted key={t.id}>{t.done ? '✅' : '☐'} {t.description}</Muted>)}
     </Card>
   );
 }
 
 export default function CalendarTab() {
-  const { offset } = useCouple();
+  const { offset } = useWorkspace();
   const tasks = useTasks().data;
   const today = todayKey();
   const [mode, setMode] = useState<'month' | 'week'>('month');

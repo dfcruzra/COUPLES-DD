@@ -17,7 +17,7 @@ const NidoWidget = (p: WidgetData, env: WidgetEnvironment) => {
       <Text color={fg} style={{ fontSize: 13 }}>{`Tú: ${p.mine}`}</Text>
       <Text color={fg} style={{ fontSize: 13 }}>{`${p.partnerName}: ${p.partner}`}</Text>
       {p.calm ? <Text color="#6E9B6A" style={{ fontSize: 12 }}>{`🌿 ${p.calm}`}</Text> : null}
-      {p.msg ? <Text color="#C97B84" style={{ fontSize: 12 }}>{`💗 ${p.msg}`}</Text> : null}
+      {p.msg ? <Text color="#C97B84" style={{ fontSize: 12 }}>{`🤍 ${p.msg}`}</Text> : null}
     </Column>
   );
 };

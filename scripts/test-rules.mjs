@@ -20,7 +20,7 @@ const inUse = (port) => new Promise((res) => {
   const s = net.createServer().once('error', () => res(true)).once('listening', () => s.close(() => res(false)));
   s.listen(port, '127.0.0.1');
 });
-for (const p of [8080, 4400, 4500, 9150]) if (await inUse(p)) fail(`El puerto ${p} está ocupado (¿otro emulador abierto?). Ciérralo o cambia el puerto en firebase.json.`);
+for (const p of [8080, 9099, 4400, 4500, 9150]) if (await inUse(p)) fail(`El puerto ${p} está ocupado (¿otro emulador abierto?). Ciérralo o cambia el puerto en firebase.json.`);
 console.log('✅ Puertos libres');
 
 // 3) firebase-tools
@@ -34,7 +34,7 @@ if (lint.status !== 0) fail(`firestore.rules tiene errores de sintaxis:\n${lint.
 console.log('✅ Sintaxis de firestore.rules');
 
 // 5) Emulador + pruebas
-const r = spawnSync('firebase', ['emulators:exec', '--only', 'firestore', '--project', 'demo-nido', 'npx tsx --test tests-rules/rules.test.mts'], { stdio: 'inherit', shell: process.platform === 'win32' });
+const r = spawnSync('firebase', ['emulators:exec', '--only', 'firestore,auth', '--project', 'demo-nido', 'node --import tsx --test tests-rules/auth.test.mts tests-rules/rules.test.mts'], { stdio: 'inherit', shell: process.platform === 'win32' });
 if (r.status !== 0) {
   console.error('\n❌ Falló el emulador o alguna prueba. Registro del emulador (firestore-debug.log):');
   if (existsSync('firestore-debug.log')) console.error(readFileSync('firestore-debug.log', 'utf8').split('\n').slice(-40).join('\n'));

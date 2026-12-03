@@ -4,3 +4,13 @@ ios/
 .git/
 .expo/
 .env
+.env.*
+!.env.example
+.tmp-export/
+dist/
+*.log
+*.jks
+*.keystore
+*.p12
+*.p8
+credentials.json

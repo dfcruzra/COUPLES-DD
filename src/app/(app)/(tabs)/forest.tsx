@@ -2,13 +2,13 @@ import { deleteDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useState } from 'react';
 import { Pressable, Text, useWindowDimensions } from 'react-native';
 import { Btn, Card, Chip, Err, H, Input, Muted, P, Row, Screen, c, useAsync } from '../../../components/ui';
-import { useCouple } from '../../../lib/couple';
+import { useWorkspace } from '../../../lib/couple';
 import { useForest } from '../../../lib/data';
 import { COLS, PlacedTree, ROWS, TREES, treeId } from '../../../lib/forest';
 
 export default function Forest() {
   const { trees } = useForest();
-  const { ref, uid, nameOf } = useCouple();
+  const { ref, uid, nameOf } = useWorkspace();
   const [sel, setSel] = useState<string>(TREES[0].id);
   const [note, setNote] = useState('');
   const [open, setOpen] = useState<PlacedTree | null>(null);

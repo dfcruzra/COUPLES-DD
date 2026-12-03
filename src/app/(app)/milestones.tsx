@@ -2,7 +2,7 @@ import { addDoc, deleteDoc, serverTimestamp } from 'firebase/firestore';
 import { useState } from 'react';
 import { DateField } from '../../components/Dates';
 import { Btn, Card, Empty, Err, H2, Input, Loading, Muted, P, Screen, Toggle, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { Milestone, useMilestones } from '../../lib/data';
 import { annualInfo, diffDays, fmtLong, todayKey } from '../../lib/time';
 
@@ -17,7 +17,7 @@ function Counter({ m }: { m: Milestone }) {
 }
 
 export default function Milestones() {
-  const { col, ref, uid } = useCouple();
+  const { col, ref, uid } = useWorkspace();
   const { data, loading } = useMilestones();
   const [title, setTitle] = useState('');
   const [date, setDate] = useState<string | null>(null);

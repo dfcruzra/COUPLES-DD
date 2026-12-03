@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { AppState } from 'react-native';
-import { useCouple } from './couple';
+import { useWorkspace } from './couple';
 import { useCapsules, useMilestones, useTasks } from './data';
+import { auth } from './firebase';
+import { flags } from './flags';
 import { holidayName } from './holidays';
 import { applyReminders } from './notify';
 import { usePrefs } from './prefs';
@@ -10,14 +12,14 @@ import { todayKey } from './time';
 
 /** Mantiene sincronizados los recordatorios locales con horarios, tareas, hitos y cápsulas (con debounce). */
 export function useReminders() {
-  const { uid, partnerUid, schedules, offset, nameOf } = useCouple();
+  const { uid, partnerUid, schedules, offset, nameOf } = useWorkspace();
   const tasks = useTasks().data;
   const milestones = useMilestones().data;
   const capsules = useCapsules().data;
   const { prefs, loaded } = usePrefs();
   const [day, setDay] = useState(todayKey);
   useEffect(() => { const s = AppState.addEventListener('change', (st) => st === 'active' && setDay(todayKey())); return () => s.remove(); }, []);
-  const partnerName = partnerUid ? nameOf(partnerUid) : 'Tu pareja';
+  const partnerName = partnerUid ? nameOf(partnerUid) : '';
 
   const input = useMemo(() => ({
     uid, partnerUid, partnerName, offset, schedules, prefs,
@@ -30,7 +32,11 @@ export function useReminders() {
 
   useEffect(() => {
     if (!loaded) return;
-    const t = setTimeout(() => { applyReminders(planReminders({ ...input, now: Date.now(), holiday: holidayName })).catch(console.warn); }, 1500);
+    const t = setTimeout(() => {
+      if (!flags.signingOut && auth.currentUser?.uid === input.uid) {
+        applyReminders(planReminders({ ...input, now: Date.now(), holiday: holidayName })).catch(console.warn);
+      }
+    }, 1500);
     return () => clearTimeout(t);
   }, [input, stamp, loaded]);
 }

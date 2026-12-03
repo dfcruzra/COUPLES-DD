@@ -9,7 +9,7 @@ const bad = (m, how) => { errors++; console.log(`❌ ${m}${how ? `\n     → ${h
 const run = (cmd) => { const r = spawnSync(cmd, { shell: true, encoding: 'utf8' }); return r.status === 0 ? r.stdout.trim().split('\n')[0] : null; };
 const parseEnv = (f) => Object.fromEntries(readFileSync(f, 'utf8').split(/\r?\n/).filter((l) => l.includes('=') && !l.startsWith('#')).map((l) => { const i = l.indexOf('='); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; }));
 
-console.log('\n🔎 Diagnóstico de Nido\n');
+console.log('\n🔎 Diagnóstico de COUPLES\n');
 
 const major = +process.versions.node.split('.')[0];
 if (major >= 24) ok(`Node.js ${process.versions.node}`);
@@ -19,11 +19,11 @@ else bad(`Node.js ${process.versions.node} es muy antiguo`, 'Instala Node 24 LTS
 if (existsSync('node_modules')) ok('Dependencias instaladas (node_modules)');
 else bad('Faltan las dependencias', 'Ejecuta: npm install');
 
-if (!existsSync('.env')) bad('No existe el archivo .env', 'Copia .env.example como .env y rellénalo (ver FINAL_SETUP.md, sección 3)');
+if (!existsSync('.env')) bad('No existe el archivo .env', 'Copia .env.example como .env y rellénalo (ver FIREBASE_SETUP.md)');
 else {
   const env = parseEnv('.env'), keys = Object.keys(parseEnv('.env.example'));
   const empty = keys.filter((k) => !env[k] || /^(tu|your|xxx|\.\.\.)/i.test(env[k]));
-  if (empty.length) bad(`Faltan valores en .env: ${empty.join(', ')}`, 'Cópialos de Firebase (FINAL_SETUP.md, sección 3)');
+  if (empty.length) bad(`Faltan valores en .env: ${empty.join(', ')}`, 'Cópialos de Firebase (FIREBASE_SETUP.md)');
   else ok('.env completo');
   if (env.EXPO_PUBLIC_FB_PROJECT_ID && /^demo-/.test(env.EXPO_PUBLIC_FB_PROJECT_ID)) warn('.env apunta a un proyecto "demo-"', 'Usa el ID de tu proyecto real de Firebase');
 }
@@ -32,10 +32,10 @@ if (existsSync('.firebaserc')) ok('Proyecto Firebase seleccionado (.firebaserc)'
 else warn('Aún no has elegido proyecto Firebase', 'Ejecuta: firebase use --add');
 
 const app = JSON.parse(readFileSync('app.json', 'utf8')).expo;
-if (/tuorg/.test(app.android?.package ?? '')) warn('El identificador sigue siendo com.tuorg.nido', 'Cámbialo en app.json (android.package e ios.bundleIdentifier) por uno tuyo, p. ej. com.tunombre.nido');
+if (/tuorg/.test(app.android?.package ?? '')) warn('El identificador sigue siendo com.tuorg.nido', 'Conserva el identificador si ya existen instalaciones; acuerda cualquier cambio antes de registrar la app definitiva');
 else ok(`Identificador: ${app.android.package}`);
 if (existsSync('google-services.json')) ok('google-services.json presente (Android)');
-else warn('Falta google-services.json', 'Solo hace falta para el build de Android con avisos remotos (FINAL_SETUP.md, sección 5)');
+else warn('Falta google-services.json', 'Solo hace falta para el build de Android con avisos remotos (BUILD_GUIDE.md)');
 if (app.extra?.eas?.projectId) ok('Proyecto EAS enlazado');
 else warn('Proyecto EAS sin enlazar', 'Ejecuta: eas init (necesario para avisos remotos de tu pareja; los recordatorios locales funcionan sin esto)');
 

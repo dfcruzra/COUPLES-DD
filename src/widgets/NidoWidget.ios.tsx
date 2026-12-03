@@ -18,7 +18,7 @@ const NidoWidget = (p: WidgetData, env: WidgetEnvironment) => {
       <Text modifiers={[font({ size: 13 }), foregroundStyle(fg)]}>{`Tú: ${p.mine}`}</Text>
       {small ? null : <Text modifiers={[font({ size: 13 }), foregroundStyle(fg)]}>{`${p.partnerName}: ${p.partner}`}</Text>}
       {p.calm ? <Text modifiers={[font({ size: 12 }), foregroundStyle('#6E9B6A')]}>{`🌿 ${p.calm}`}</Text> : null}
-      {small || !p.msg ? null : <HStack><Text modifiers={[font({ size: 12 }), foregroundStyle('#C97B84')]}>{`💗 ${p.msg}`}</Text></HStack>}
+      {small || !p.msg ? null : <HStack><Text modifiers={[font({ size: 12 }), foregroundStyle('#C97B84')]}>{`🤍 ${p.msg}`}</Text></HStack>}
     </VStack>
   );
 };

@@ -1,12 +1,12 @@
 import { serverTimestamp, setDoc } from 'firebase/firestore';
 import { useMemo, useState } from 'react';
 import { Btn, Card, Chip, Err, H2, Input, Muted, Row, Screen, Toggle, c, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { TIME_RE, Week, fmtTime, normalizeWeek } from '../../lib/schedule';
 import { DAYS, DAY_LABEL, DayId, dayId, todayKey } from '../../lib/time';
 
 export default function ScheduleScreen() {
-  const { uid, partnerUid, partner, schedules, ref, me, notifyPartner } = useCouple();
+  const { personal, uid, partnerUid, partner, schedules, ref, me, notifyPartner } = useWorkspace();
   const [target, setTarget] = useState(uid);
   const [day, setDay] = useState<DayId>(dayId(todayKey()));
   // `draft` = cambios sin guardar del horario en pantalla; sin borrador se muestra lo sincronizado desde Firestore.
@@ -34,11 +34,11 @@ export default function ScheduleScreen() {
 
   return (
     <Screen scroll noTop>
-      <Row>
+      {!personal && <><Row>
         <Chip label="Mi horario" active={target === uid} color={c.mist} onPress={() => pickTarget(uid)} />
         <Chip label={`Horario de ${partner?.displayName ?? 'pareja'}`} active={target === partnerUid} color={c.mist} onPress={() => pickTarget(partnerUid)} />
       </Row>
-      <Muted>Al guardar, la otra persona recibe una notificación.</Muted>
+      <Muted>Al guardar, la otra persona podría recibir una notificación.</Muted></>}
       <Row style={{ flexWrap: 'wrap' }}>{DAYS.map((k) => <Chip key={k} label={DAY_LABEL[k]} active={day === k} onPress={() => setDay(k)} />)}</Row>
       <Card>
         <Toggle label="Día de descanso 🌿" value={d.rest} onChange={(v) => edit((x) => ({ ...x, rest: v }))} />

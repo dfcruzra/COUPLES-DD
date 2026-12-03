@@ -34,14 +34,15 @@ export function planReminders(i: PlanInput): Reminder[] {
     const u = uniformFor(key, i.offset);
     const mine = summary(i.schedules[i.uid], dayId(key));
     const theirs = summary(i.schedules[i.partnerUid], dayId(key));
-    const detail = `Tú: ${mine} · ${i.partnerName}: ${theirs}`;
+    const detail = i.partnerUid ? `Tú: ${mine} · ${i.partnerName}: ${theirs}` : `Tu horario: ${mine}`;
     const hol = i.holiday?.(key);
 
-    if (i.prefs.daily) push({ id: `${PREFIX}daily-${key}`, at: at(key, 12), title: 'Mensaje del día 💗', body: DAILY[dayNumber(key) % DAILY.length], route: '/' });
+    if (i.prefs.daily) push({ id: `${PREFIX}daily-${key}`, at: at(key, 12), title: 'Mensaje del día 🤍', body: DAILY[dayNumber(key) % DAILY.length], route: '/' });
     if (i.prefs.morning) push({ id: `${PREFIX}am-${key}`, at: at(key, 6, 30), title: `Hoy es ${u.name} ${u.emoji}`, body: hol ? `🎉 Festivo: ${hol}\n${detail}` : detail, route: '/' });
     if (i.prefs.night) {
       const next = addDays(key, 1), un = uniformFor(next, i.offset);
-      push({ id: `${PREFIX}pm-${next}`, at: at(key, 20), title: `Mañana: uniforme ${un.name} ${un.emoji}`, body: `Tú: ${summary(i.schedules[i.uid], dayId(next))} · ${i.partnerName}: ${summary(i.schedules[i.partnerUid], dayId(next))}`, route: '/calendar' });
+      const yours = summary(i.schedules[i.uid], dayId(next));
+      push({ id: `${PREFIX}pm-${next}`, at: at(key, 20), title: `Mañana: uniforme ${un.name} ${un.emoji}`, body: i.partnerUid ? `Tú: ${yours} · ${i.partnerName}: ${summary(i.schedules[i.partnerUid], dayId(next))}` : `Tu horario: ${yours}`, route: '/calendar' });
     }
     const day = i.schedules[i.uid]?.[dayId(key)];
     if (i.prefs.blocks && day && !day.rest) {
@@ -54,11 +55,11 @@ export function planReminders(i: PlanInput): Reminder[] {
     if (i.prefs.tasks) i.tasks.filter((t) => !t.done && t.dueDate === key).forEach((t) => push({ id: `${PREFIX}task-${t.id}`, at: at(key, 8), title: 'Tarea para hoy ✅', body: t.description.slice(0, 120), route: '/tasks' }));
     if (i.prefs.milestones) i.milestones.forEach((m) => {
       const hit = m.recurring ? annualInfo(m.date, key).left === 0 && annualInfo(m.date, key).since >= 0 : m.date === key;
-      if (hit) push({ id: `${PREFIX}ms-${m.id}-${key}`, at: at(key, 9), title: `${m.title} 🎉`, body: '¡Hoy es una fecha especial para ustedes!', route: '/milestones' });
+      if (hit) push({ id: `${PREFIX}ms-${m.id}-${key}`, at: at(key, 9), title: `${m.title} 🎉`, body: i.partnerUid ? '¡Hoy es una fecha especial para ustedes!' : 'Hoy es una fecha especial para ti.', route: '/milestones' });
     });
   }
   // Cápsulas de la pareja que se abren (cualquier fecha futura: el plan se recorta por tiempo más abajo).
-  if (i.prefs.capsules) i.capsules.filter((c) => c.authorUid !== i.uid).forEach((c) => push({ id: `${PREFIX}cap-${c.id}`, at: c.unlockMs + MIN, title: 'Se abrió una cápsula del tiempo 💌', body: `${i.partnerName} dejó una carta para ti`, route: '/capsule' }));
+  if (i.prefs.capsules) i.capsules.filter((c) => !i.partnerUid || c.authorUid !== i.uid).forEach((c) => push({ id: `${PREFIX}cap-${c.id}`, at: c.unlockMs + MIN, title: 'Se abrió una cápsula del tiempo 💌', body: i.partnerUid ? `${i.partnerName} dejó una carta para ti` : 'Tu carta privada ya está disponible.', route: '/capsule' }));
 
   return out.sort((a, b) => a.at - b.at).slice(0, MAX_SCHEDULED);
 }
