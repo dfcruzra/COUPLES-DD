@@ -6,14 +6,33 @@ import { pushTo } from './notify';
 import { Week, normalizeWeek } from './schedule';
 
 type Ctx = {
-  id: string; uid: string; members: string[]; partnerUid: string; inviteCode: string; ready: boolean;
+  personal: boolean; id: string; uid: string; members: string[]; partnerUid: string; inviteCode: string; ready: boolean;
   me?: Profile; partner?: Profile; offset: number; schedules: Record<string, Week | undefined>;
   closed: boolean; closedBy: string; gone: boolean; notifyPartner: (title: string, body: string, route: string) => void;
   col: (name: string) => CollectionReference; ref: (...path: string[]) => DocumentReference; nameOf: (uid: string) => string;
 };
 const EMPTY_TOKENS: string[] = [];
-const C = createContext<Ctx>(null!);
-export const useCouple = () => useContext(C);
+const Workspace = createContext<Ctx>(null!);
+const Pair = createContext<Ctx | null>(null);
+export const useWorkspace = () => useContext(Workspace);
+export const usePair = () => useContext(Pair);
+
+export function PersonalProvider({ uid, profile, children }: { uid: string; profile: Profile; children: ReactNode }) {
+  const [offset, setOffset] = useState(0);
+  const [schedules, setSchedules] = useState<Record<string, Week | undefined>>({});
+  const col = useCallback((n: string) => collection(db, 'personal', uid, n), [uid]);
+  const ref = useCallback((...p: string[]) => doc(db, 'personal', uid, ...p), [uid]);
+  useEffect(() => onSnapshot(ref('settings', 'uniform'), (s) => setOffset(s.data()?.offset ?? 0), console.warn), [ref]);
+  useEffect(() => onSnapshot(ref('schedules', uid), (s) => {
+    setSchedules({ [uid]: normalizeWeek(s.data()?.week) });
+  }, console.warn), [ref, uid]);
+  const value = useMemo<Ctx>(() => ({
+    personal: true, id: uid, uid, members: [uid], partnerUid: '', inviteCode: '', ready: true,
+    closed: false, closedBy: '', gone: false, notifyPartner: () => {},
+    me: profile, offset, schedules, col, ref, nameOf: () => 'Tú',
+  }), [uid, profile, offset, schedules, col, ref]);
+  return <Workspace.Provider value={value}>{children}</Workspace.Provider>;
+}
 
 export function CoupleProvider({ id, children }: { id: string; children: ReactNode }) {
   const { user, profile } = useAuth();
@@ -27,8 +46,9 @@ export function CoupleProvider({ id, children }: { id: string; children: ReactNo
   const [info, setInfo] = useState({ closed: false, closedBy: '', gone: false });
   const [tokenState, setTokenState] = useState<{ uid: string; tokens: string[] }>({ uid: '', tokens: [] });
 
-  useEffect(() => onSnapshot(doc(db, 'couples', id),
+  useEffect(() => onSnapshot(doc(db, 'couples', id), { includeMetadataChanges: true },
     (s) => {
+      if (s.metadata.hasPendingWrites || (!s.exists() && s.metadata.fromCache)) return;
       const d = s.data();
       setMembers(d?.members ?? []); setInviteCode(id); setReady(true);
       setInfo({ closed: !!d?.closed, closedBy: d?.closedBy ?? '', gone: !s.exists() && !s.metadata.fromCache });
@@ -63,10 +83,10 @@ export function CoupleProvider({ id, children }: { id: string; children: ReactNo
   const nameOf = useCallback((u: string) => (u === uid ? 'Tú' : people[u]?.displayName ?? 'Tu pareja'), [uid, people]);
   const col = useCallback((n: string) => collection(db, 'couples', id, n), [id]);
   const ref = useCallback((...p: string[]) => doc(db, 'couples', id, ...p), [id]);
-  const notifyPartner = useCallback((t: string, b: string, r: string) => { pushTo(tokens, t, b, r); }, [tokens]);
+  const notifyPartner = useCallback((_title: string, _body: string, route: string) => { void pushTo(tokens, route); }, [tokens]);
   const partner = people[partnerUid];
   const value = useMemo<Ctx>(() => ({
-    id, uid, members, partnerUid, inviteCode, ready, ...info, notifyPartner, me, partner, offset, schedules, col, ref, nameOf,
+    personal: false, id, uid, members, partnerUid, inviteCode, ready, ...info, notifyPartner, me, partner, offset, schedules, col, ref, nameOf,
   }), [id, uid, members, partnerUid, inviteCode, ready, info, notifyPartner, me, partner, offset, schedules, col, ref, nameOf]);
-  return <C.Provider value={value}>{children}</C.Provider>;
+  return <Pair.Provider value={value}><Workspace.Provider value={value}>{children}</Workspace.Provider></Pair.Provider>;
 }

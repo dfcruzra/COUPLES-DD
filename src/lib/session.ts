@@ -1,18 +1,23 @@
 import { signOut } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
-import { auth, db } from './firebase';
-import { clearLocalReminders, unregisterPush } from './notify';
+import { createSessionEnder } from './endSession';
+import { flags } from './flags';
+import { auth } from './firebase';
+import { clearLocalReminders, clearNotificationResponse, unregisterPush } from './notify';
 import { clearWidget } from './widgetSync';
 
-export async function logout() {
-  const u = auth.currentUser;
-  try {
-    if (u) {
-      const cid = (await getDoc(doc(db, 'users', u.uid))).get('coupleId') as string | null | undefined;
-      if (cid) await unregisterPush(cid, u.uid);
-    }
-    await clearLocalReminders();
-  } catch (e) { console.warn(e); }
-  clearWidget();
-  await signOut(auth);
+const session = createSessionEnder({
+  revoke: async (cid) => {
+    const user = auth.currentUser;
+    if (user) await unregisterPush(cid, user.uid);
+  },
+  signOut: () => signOut(auth),
+  cleanup: [clearLocalReminders, clearNotificationResponse, clearWidget],
+  report: (error) => console.warn('logout cleanup', error),
+});
+
+export async function logout(cid?: string | null) {
+  const alreadyEnding = session.isEnding();
+  flags.signingOut = true;
+  try { await session.end(cid); }
+  finally { if (!alreadyEnding) flags.signingOut = false; }
 }

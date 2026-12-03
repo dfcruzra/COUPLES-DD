@@ -1,22 +1,23 @@
+import { router } from 'expo-router';
 import * as Notifications from 'expo-notifications';
 import { doc, setDoc, updateDoc } from 'firebase/firestore';
 import { useEffect, useState } from 'react';
 import { Alert, Linking } from 'react-native';
 import { Btn, Card, Chip, Err, H2, Input, Muted, P, Row, Screen, Toggle, useAsync } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { db } from '../../lib/firebase';
 import { useUnlinkError } from '../../lib/flags';
 import { registerPush } from '../../lib/notify';
 import { deleteAccount, unlinkCouple } from '../../lib/pairing';
 import { PREF_LABELS, Prefs, setPref, usePrefs } from '../../lib/prefs';
-import { logout } from '../../lib/session';
+import { LogoutButton } from '../../components/LogoutButton';
 import { todayKey } from '../../lib/time';
 import { UNIFORMS, offsetFor, uniformIndex } from '../../lib/uniform';
 
 export default function Settings() {
-  const { user } = useAuth();
-  const { uid, id, me, ref, offset } = useCouple();
+  const { user, profile } = useAuth();
+  const { personal, uid, id, me, ref, offset } = useWorkspace();
   const { prefs } = usePrefs();
   const [name, setName] = useState(me?.displayName ?? '');
   const [info, setInfo] = useState('');
@@ -33,7 +34,7 @@ export default function Settings() {
     'Se borrarán los datos compartidos (mensajes, diario, recuerdos, cápsulas, bosque, horarios…). Tu pareja verá el aviso y podrá borrar su parte. Tu cuenta se conserva. No se puede deshacer.',
     [{ text: 'Cancelar', style: 'cancel' }, { text: 'Desvincular y borrar', style: 'destructive', onPress: () => run(() => unlinkCouple(id, uid)) }]);
   const confirmDelete = () => Alert.alert('Eliminar cuenta',
-    'Se borrará tu cuenta, tu perfil y los datos compartidos de la pareja que están a tu alcance. No se puede deshacer.',
+    'Se borrará tu cuenta, tu perfil, los datos personales y los datos compartidos de la pareja que están a tu alcance. No se puede deshacer.',
     [{ text: 'Cancelar', style: 'cancel' }, { text: 'Eliminar todo', style: 'destructive', onPress: () => run(() => deleteAccount(user!, pw)) }]);
 
   return (
@@ -59,21 +60,21 @@ export default function Settings() {
         <Btn kind="mist" label={perm === 'denied' ? 'Abrir ajustes del teléfono' : 'Activar / reintentar permisos'} busy={asking} onPress={async () => {
           if (perm === 'denied') { Linking.openSettings(); return; }
           setAsking(true);
-          const r = await registerPush(id, uid);
+          const r = personal ? (await Notifications.requestPermissionsAsync()).status === 'granted' ? 'ok' : 'denied' : await registerPush(id, uid);
           setAsking(false);
-          setInfo(r === 'ok' ? 'Avisos locales y remotos activados ✓' : r === 'denied' ? 'Permiso denegado: actívalo en los ajustes del teléfono.'
+          setInfo(r === 'ok' ? (personal ? 'Recordatorios personales activados ✓' : 'Avisos locales y remotos activados ✓') : r === 'denied' ? 'Permiso denegado: actívalo en los ajustes del teléfono.'
             : r === 'no-project' ? 'Avisos locales activos. Para avisos de tu pareja falta el projectId de EAS (ejecuta "eas init").'
             : r === 'unsupported' ? 'Avisos locales activos. Los avisos remotos requieren un teléfono físico.' : 'No se pudo registrar el dispositivo. Reintenta.');
         }} />
         {info ? <P>{info}</P> : null}
         {(Object.keys(PREF_LABELS) as (keyof Prefs)[]).map((k) => <Toggle key={k} label={PREF_LABELS[k]} value={prefs[k]} onChange={(v) => setPref(k, v)} />)}
-        <Muted>Los recordatorios se programan en este teléfono para los próximos 7 días y se actualizan al abrir la app. Los avisos de mensajes, horarios y modo calma llegan en el momento si tu pareja tiene la app instalada con avisos activos.</Muted>
+        <Muted>Los recordatorios se programan en este teléfono para los próximos 7 días y se actualizan al abrir la app.{!personal && ' Para los avisos compartidos, ambas personas necesitan la app con avisos activos.'}</Muted>
       </Card>
       <Card>
         <H2>Privacidad y cuenta</H2>
-        <Muted>Tus mensajes, diario y recuerdos solo los ven las dos personas de la pareja (reglas de Firestore). No se comparten con terceros.</Muted>
-        <Btn kind="ghost" label="Desvincular pareja" onPress={confirmUnlink} />
-        <Btn kind="ghost" label="Cerrar sesión" onPress={logout} />
+        <Muted>{personal ? 'Los datos personales solo son accesibles desde tu cuenta.' : 'Las notas y los recuerdos compartidos se guardan aparte de tu espacio personal.'}</Muted>
+        {personal ? <Btn kind="ghost" label="Vinculación" onPress={() => router.navigate('/pair')} /> : <Btn kind="ghost" label="Desvincular pareja" onPress={confirmUnlink} /> }
+        <LogoutButton label="Cerrar sesión" coupleId={profile?.coupleId} />
       </Card>
       <Card tint="#FBF1F2">
         <H2>Eliminar mi cuenta</H2>

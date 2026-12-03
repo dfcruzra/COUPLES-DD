@@ -5,10 +5,26 @@ service cloud.firestore {
     function signed() { return request.auth != null; }
     function verified() { return signed() && request.auth.token.email_verified == true; }
     function coupleDoc(cid) { return get(/databases/$(db)/documents/couples/$(cid)).data; }
+    function activeMemberAfter(cid) {
+      let after = getAfter(/databases/$(db)/documents/couples/$(cid)).data;
+      return request.auth.uid in after.members && after.get('closed', false) == false;
+    }
+    function linksInBatch(cid) {
+      let p = /databases/$(db)/documents/users/$(request.auth.uid);
+      return get(p).data.coupleId == null && getAfter(p).data.coupleId == cid;
+    }
     function members(cid) { return coupleDoc(cid).members; }
     function member(cid) { return verified() && request.auth.uid in members(cid); }
     // Pareja cerrada (desvinculación): permite a los integrantes BORRAR los datos compartidos.
     function wipe(cid) { return member(cid) && coupleDoc(cid).get('closed', false) == true; }
+    function profileLinked(cid) {
+      return get(/databases/$(db)/documents/users/$(request.auth.uid)).data.coupleId == cid;
+    }
+    function canClearLink(cid) {
+      return !exists(/databases/$(db)/documents/couples/$(cid))
+        || coupleDoc(cid).get('closed', false) == true
+        || !(request.auth.uid in members(cid));
+    }
     function str(v, max) { return v is string && v.size() > 0 && v.size() <= max; }
     function optStr(v, max) { return v == null || (v is string && v.size() <= max); }
     function dateKey(v) { return v is string && v.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}'); }
@@ -28,15 +44,15 @@ service cloud.firestore {
         && request.resource.data.calmMode == false
         && request.resource.data.createdAt == request.time;
       allow read: if signed() && (request.auth.uid == uid
-        || (resource.data.coupleId != null && member(resource.data.coupleId)));
-      // coupleId: puede quedarse igual, ponerse en null (salir) o apuntar a una pareja de la que YA soy miembro (lo escribió la regla de /couples).
+        || (resource.data.coupleId != null && profileLinked(resource.data.coupleId) && member(resource.data.coupleId) && !wipe(resource.data.coupleId)));
+      // coupleId: puede quedarse igual, ponerse en null (salir) o apuntar a una pareja abierta de la que soy miembro después de la escritura.
       allow update: if signed() && request.auth.uid == uid
         && changed(['displayName', 'calmMode', 'coupleId'])
         && str(request.resource.data.displayName, 40)
         && request.resource.data.calmMode is bool
         && (request.resource.data.coupleId == resource.data.coupleId
-            || request.resource.data.coupleId == null
-            || (resource.data.coupleId == null && verified() && request.auth.uid in members(request.resource.data.coupleId)));
+            || (request.resource.data.coupleId == null && canClearLink(resource.data.coupleId))
+            || (resource.data.coupleId == null && verified() && activeMemberAfter(request.resource.data.coupleId)));
       // Solo se borra el perfil si ya no hay pareja enlazada (la app desvincula primero).
       allow delete: if signed() && request.auth.uid == uid && resource.data.coupleId == null;
     }
@@ -44,13 +60,13 @@ service cloud.firestore {
     // ---------- Pareja ----------
     // El ID del documento ES el código de invitación (10 caracteres aleatorios, ver src/lib/invite.ts).
     match /couples/{cid} {
-      allow read: if member(cid);
+      allow read: if member(cid) && (profileLinked(cid) || !wipe(cid));
 
       allow create: if verified() && cid.matches('[A-HJKMNP-Z2-9]{10}')
         && request.resource.data.keys().hasOnly(['members', 'createdAt'])
         && request.resource.data.members == [request.auth.uid]
         && request.resource.data.createdAt == request.time
-        && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.coupleId == null;
+        && linksInBatch(cid);
 
       allow update: if verified() && (
         // Unirse: solo a una pareja con 1 miembro, abierta, y siendo yo quien aún no tiene pareja.
@@ -59,69 +75,88 @@ service cloud.firestore {
           && resource.data.get('closed', false) == false
           && changed(['members'])
           && request.resource.data.members == resource.data.members.concat([request.auth.uid])
-          && get(/databases/$(db)/documents/users/$(request.auth.uid)).data.coupleId == null)
+          && linksInBatch(cid))
         // Cerrar (desvincular): un integrante marca la pareja como cerrada.
         || (request.auth.uid in resource.data.members
           && resource.data.get('closed', false) == false
           && changed(['closed', 'closedBy'])
           && request.resource.data.closed == true
-          && request.resource.data.closedBy == request.auth.uid));
+          && profileLinked(cid)
+          && request.resource.data.closedBy == request.auth.uid)
+        // Cada integrante confirma únicamente su propia limpieza.
+        || (request.auth.uid in resource.data.members && profileLinked(cid)
+          && resource.data.get('closed', false) == true
+          && changed(['cleanupDone'])
+          && request.resource.data.cleanupDone == (
+            request.auth.uid in resource.data.get('cleanupDone', [])
+              ? resource.data.get('cleanupDone', [])
+              : resource.data.get('cleanupDone', []).concat([request.auth.uid]))));
 
-      // Solo se elimina una pareja ya cerrada.
-      allow delete: if wipe(cid);
+      // El último en limpiar solo puede borrar el vínculo cuando ambos terminaron.
+      allow delete: if wipe(cid) && profileLinked(cid)
+        && resource.data.get('cleanupDone', []).hasAll(resource.data.members);
+
+    }
+
+    match /{scope}/{cid} {
+      function personal() { return scope == 'personal' && verified() && request.auth.uid == cid; }
+      function paired() { return scope == 'couples' && member(cid) && profileLinked(cid); }
+      function inside() { return personal() || paired(); }
+      function cleaning() { return paired() && wipe(cid); }
+      function writable() { return personal() || (paired() && !wipe(cid)); }
 
       match /tasks/{id} {
-        allow read: if member(cid) && (resource.data.isShared == true || resource.data.authorUid == request.auth.uid);
-        allow create: if member(cid)
+        allow read: if personal() || (paired() && (resource.data.isShared == true || resource.data.authorUid == request.auth.uid));
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['authorUid', 'description', 'dueDate', 'isShared', 'done', 'createdAt'])
           && request.resource.data.authorUid == request.auth.uid
           && str(request.resource.data.description, 300)
-          && request.resource.data.isShared is bool
+          && request.resource.data.isShared is bool && (!personal() || !request.resource.data.isShared)
           && request.resource.data.done == false
           && (request.resource.data.dueDate == null || dateKey(request.resource.data.dueDate))
           && request.resource.data.createdAt == request.time;
-        allow update: if member(cid) && (
+        allow update: if writable() && (
           (resource.data.authorUid == request.auth.uid
             && changed(['done', 'description', 'dueDate', 'isShared'])
             && request.resource.data.done is bool
-            && request.resource.data.isShared is bool
+            && request.resource.data.isShared is bool && (!personal() || !request.resource.data.isShared)
             && (request.resource.data.dueDate == null || dateKey(request.resource.data.dueDate))
             && str(request.resource.data.description, 300))
           || (resource.data.isShared == true && changed(['done']) && request.resource.data.done is bool));
-        allow delete: if member(cid) && (resource.data.authorUid == request.auth.uid || wipe(cid));
+        allow delete: if inside() && (resource.data.authorUid == request.auth.uid || cleaning());
       }
 
       // Cápsula del tiempo — metadatos (sin texto): los ven ambos para mostrar "sellada hasta…".
       match /capsules/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if inside();
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['authorUid', 'unlockDate', 'createdAt'])
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.unlockDate is timestamp
           && request.resource.data.unlockDate > request.time
           && request.resource.data.unlockDate < request.time + duration.value(3650, 'd')
           && request.resource.data.createdAt == request.time
-          && existsAfter(/databases/$(db)/documents/couples/$(cid)/capsuleBodies/$(id));   // siempre se crean en pareja (batch)
-        allow delete: if member(cid) && (resource.data.authorUid == request.auth.uid || wipe(cid));
+          && existsAfter(/databases/$(db)/documents/$(scope)/$(cid)/capsuleBodies/$(id));   // siempre se crean en pareja (batch)
+        allow delete: if inside() && (resource.data.authorUid == request.auth.uid || cleaning());
       }
       // Cápsula del tiempo — contenido: lectura de un documento (get) solo el autor, o la pareja DESPUÉS de unlockDate según la hora del servidor.
       // Sin "list" para la pareja: no puede enumerar cartas selladas. Inmutable tras sellar (sin update).
       match /capsuleBodies/{id} {
-        allow get: if member(cid) && (resource.data.authorUid == request.auth.uid || resource.data.unlockDate <= request.time);
-        allow list: if member(cid) && resource.data.authorUid == request.auth.uid;
-        allow create: if member(cid)
+        allow get: if inside() && (resource.data.authorUid == request.auth.uid || resource.data.unlockDate <= request.time);
+        allow list: if personal() || (paired() && resource.data.authorUid == request.auth.uid);
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['authorUid', 'text', 'unlockDate', 'createdAt'])
           && request.resource.data.authorUid == request.auth.uid
           && str(request.resource.data.text, 5000)
-          && request.resource.data.unlockDate == getAfter(/databases/$(db)/documents/couples/$(cid)/capsules/$(id)).data.unlockDate
-          && getAfter(/databases/$(db)/documents/couples/$(cid)/capsules/$(id)).data.authorUid == request.auth.uid
+          && request.resource.data.unlockDate == getAfter(/databases/$(db)/documents/$(scope)/$(cid)/capsules/$(id)).data.unlockDate
+          && getAfter(/databases/$(db)/documents/$(scope)/$(cid)/capsules/$(id)).data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time;
-        allow delete: if wipe(cid) || (member(cid) && resource.data.authorUid == request.auth.uid);
+        allow delete: if cleaning() || (inside() && resource.data.authorUid == request.auth.uid);
       }
 
       match /messages/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if paired();
+        allow create: if paired() && writable()
           && request.resource.data.keys().hasOnly(['fromUid', 'toUid', 'text', 'kind', 'createdAt'])
           && request.resource.data.fromUid == request.auth.uid
           && request.resource.data.toUid != request.auth.uid
@@ -129,13 +164,13 @@ service cloud.firestore {
           && request.resource.data.kind in ['text', 'pulse']
           && str(request.resource.data.text, 500)
           && request.resource.data.createdAt == request.time;
-        allow delete: if wipe(cid);
+        allow delete: if cleaning();
       }
 
       // Bosque gratuito: un documento por casilla; el ID "x_y" impide plantar dos árboles en el mismo sitio.
       match /forest/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if paired();
+        allow create: if paired() && writable()
           && request.resource.data.keys().hasOnly(['type', 'by', 'note', 'createdAt'])
           && request.resource.data.keys().hasAll(['type', 'by', 'createdAt'])
           && request.resource.data.type in ['brote', 'pino', 'cerezo', 'sauce', 'magico', 'especial']
@@ -143,41 +178,41 @@ service cloud.firestore {
           && request.resource.data.by == request.auth.uid
           && optStr(request.resource.data.note, 140)
           && request.resource.data.createdAt == request.time;
-        allow delete: if member(cid) && (resource.data.get('by', '') == request.auth.uid || wipe(cid));
+        allow delete: if paired() && (resource.data.get('by', '') == request.auth.uid || cleaning());
       }
 
       match /schedules/{uid} {
-        allow read: if member(cid);
-        allow create, update: if member(cid) && uid in members(cid)
+        allow read: if inside();
+        allow create, update: if writable() && (personal() ? uid == request.auth.uid : uid in members(cid))
           && request.resource.data.keys().hasOnly(['week', 'updatedBy', 'updatedAt'])
           && request.resource.data.updatedBy == request.auth.uid
           && request.resource.data.updatedAt == request.time
           && request.resource.data.week is map
           && request.resource.data.week.keys().hasOnly(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
-        allow delete: if wipe(cid);
+        allow delete: if personal() || cleaning();
       }
 
       // Una entrada por día; cada persona solo escribe SU propia clave dentro de `entries`.
       match /diary/{d} {
         function entryOk(e) { return e.keys().hasOnly(['text', 'updatedAt']) && str(e.text, 5000) && e.updatedAt == request.time; }
-        allow read: if member(cid);
-        allow create: if member(cid) && dateKey(d)
+        allow read: if inside();
+        allow create: if writable() && dateKey(d)
           && request.resource.data.keys().hasOnly(['date', 'entries'])
           && request.resource.data.date == d
           && request.resource.data.entries.keys().hasOnly([request.auth.uid])
           && entryOk(request.resource.data.entries[request.auth.uid]);
-        allow update: if member(cid)
+        allow update: if writable()
           && request.resource.data.keys().hasOnly(['date', 'entries'])
           && request.resource.data.date == resource.data.date
           && request.resource.data.entries.diff(resource.data.entries).affectedKeys().hasOnly([request.auth.uid])
           && entryOk(request.resource.data.entries[request.auth.uid]);
-        allow delete: if wipe(cid);
+        allow delete: if personal() || cleaning();
       }
 
       // Álbum de recuerdos: solo texto.
       match /memories/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if inside();
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['date', 'title', 'description', 'authorUid', 'createdAt'])
           && request.resource.data.keys().hasAll(['date', 'title', 'authorUid', 'createdAt'])
           && dateKey(request.resource.data.date)
@@ -185,12 +220,12 @@ service cloud.firestore {
           && optStr(request.resource.data.description, 2000)
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time;
-        allow delete: if member(cid) && (resource.data.authorUid == request.auth.uid || wipe(cid));
+        allow delete: if inside() && (resource.data.authorUid == request.auth.uid || cleaning());
       }
 
       match /plans/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if inside();
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['text', 'kind', 'authorUid', 'done', 'scheduledFor', 'createdAt'])
           && str(request.resource.data.text, 300)
           && request.resource.data.kind in ['Cita', 'Antojo', 'Plan futuro']
@@ -198,52 +233,61 @@ service cloud.firestore {
           && request.resource.data.done == false
           && request.resource.data.scheduledFor == null
           && request.resource.data.createdAt == request.time;
-        allow update: if member(cid) && changed(['done', 'scheduledFor'])
+        allow update: if writable() && changed(['done', 'scheduledFor'])
           && request.resource.data.done is bool
           && (request.resource.data.scheduledFor == null || dateKey(request.resource.data.scheduledFor));
-        allow delete: if member(cid) && (resource.data.authorUid == request.auth.uid || wipe(cid));
+        allow delete: if inside() && (resource.data.authorUid == request.auth.uid || cleaning());
       }
 
       match /milestones/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if inside();
+        allow create: if writable()
           && request.resource.data.keys().hasOnly(['title', 'date', 'recurring', 'authorUid', 'createdAt'])
           && str(request.resource.data.title, 80)
           && dateKey(request.resource.data.date)
           && request.resource.data.recurring is bool
           && request.resource.data.authorUid == request.auth.uid
           && request.resource.data.createdAt == request.time;
-        allow delete: if member(cid) && (resource.data.authorUid == request.auth.uid || wipe(cid));
+        allow delete: if inside() && (resource.data.authorUid == request.auth.uid || cleaning());
       }
 
       match /settings/{doc} {
-        allow read: if member(cid);
-        allow create, update: if member(cid) && doc == 'uniform'
+        allow read: if inside();
+        allow create, update: if writable() && doc == 'uniform'
           && request.resource.data.keys().hasOnly(['offset'])
           && request.resource.data.offset in [0, 1, 2];
-        allow delete: if wipe(cid);
+        allow delete: if personal() || cleaning();
       }
 
       match /games/{id} {
-        allow read: if member(cid);
-        allow create: if member(cid)
+        allow read: if paired();
+        allow create: if paired() && writable()
           && request.resource.data.keys().hasOnly(['type', 'text', 'by', 'date', 'createdAt'])
           && request.resource.data.type == 'reto'
           && str(request.resource.data.text, 300)
           && request.resource.data.by == request.auth.uid
           && dateKey(request.resource.data.date)
           && request.resource.data.createdAt == request.time;
-        allow delete: if wipe(cid);
+        allow delete: if cleaning();
       }
 
       // Tokens de notificaciones del dispositivo: cada persona escribe SOLO el suyo; la pareja lo lee para avisarle.
       match /devices/{uid} {
-        allow read: if member(cid);
-        allow create, update: if member(cid) && uid == request.auth.uid
+        function expoToken(v) {
+          return str(v, 160) && v.matches('(Expo|Exponent)PushToken\\[[A-Za-z0-9_-]+\\]');
+        }
+        function tokensOk(t) {
+          return t is list && t.size() <= 3
+            && (t.size() < 1 || expoToken(t[0]))
+            && (t.size() < 2 || expoToken(t[1]))
+            && (t.size() < 3 || expoToken(t[2]));
+        }
+        allow read: if paired();
+        allow create, update: if paired() && writable() && uid == request.auth.uid
           && request.resource.data.keys().hasOnly(['tokens', 'updatedAt'])
-          && request.resource.data.tokens is list && request.resource.data.tokens.size() <= 5
+          && tokensOk(request.resource.data.tokens)
           && request.resource.data.updatedAt == request.time;
-        allow delete: if member(cid) && (uid == request.auth.uid || wipe(cid));
+        allow delete: if paired() && (uid == request.auth.uid || cleaning());
       }
     }
   }

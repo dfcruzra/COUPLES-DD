@@ -3,13 +3,13 @@ import { useMemo, useState } from 'react';
 import { FlatList, Text, View } from 'react-native';
 import { Btn, Err, H, Input, Muted, Row, Screen, c, useAsync } from '../../../components/ui';
 import { PULSES, pick } from '../../../lib/content';
-import { useCouple } from '../../../lib/couple';
+import { useWorkspace } from '../../../lib/couple';
 import { Message } from '../../../lib/data';
 import { useQuery } from '../../../lib/db';
 import { nowHM } from '../../../lib/time';
 
 export default function Chat() {
-  const { col, uid, partnerUid, partner, me, notifyPartner } = useCouple();
+  const { col, uid, partnerUid, partner, me, notifyPartner } = useWorkspace();
   const { data } = useQuery<Message>(useMemo(() => query(col('messages'), orderBy('createdAt', 'desc'), limit(100)), [col]));
   const [text, setText] = useState('');
   const { busy, err, run } = useAsync();
@@ -17,7 +17,7 @@ export default function Chat() {
     run(async () => {
       await addDoc(col('messages'), { fromUid: uid, toUid: partnerUid, text: t, kind, createdAt: serverTimestamp() });
       const who = me?.displayName ?? 'Tu pareja';
-      notifyPartner(kind === 'pulse' ? `${who} te mandó un pulso 💗` : who, t, '/chat');
+      notifyPartner(kind === 'pulse' ? `${who} te mandó un pulso 🤍` : who, t, '/chat');
     });
   return (
     <Screen>
@@ -42,7 +42,7 @@ export default function Chat() {
         <View style={{ flex: 1 }}><Input placeholder="Escribe un mensaje" autoCapitalize="sentences" multiline value={text} onChangeText={setText} maxLength={500} /></View>
         <Btn label="Enviar" busy={busy} disabled={!text.trim()} onPress={() => { const t = text.trim(); setText(''); send('text', t); }} />
       </Row>
-      <Btn kind="peach" label="Pulso de amor 💗" disabled={busy} onPress={() => send('pulse', pick(PULSES))} />
+      <Btn kind="peach" label="Pulso de amor 🤍" disabled={busy} onPress={() => send('pulse', pick(PULSES))} />
     </Screen>
   );
 }

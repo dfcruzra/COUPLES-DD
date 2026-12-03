@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 import { DateField } from '../../components/Dates';
 import { Btn, Card, Empty, Err, H2, Input, Loading, Muted, P, Row, Screen, c, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { useCapsules } from '../../lib/data';
 import { useQuery } from '../../lib/db';
 import { db } from '../../lib/firebase';
@@ -14,7 +14,7 @@ import { addDays, diffDays, fmtLong, startOfDay, todayKey } from '../../lib/time
  * cuando la hora del SERVIDOR (request.time) supera unlockDate. Cambiar la fecha del teléfono no abre nada.
  */
 export default function Capsule() {
-  const { uid, col, ref, nameOf } = useCouple();
+  const { personal, uid, col, ref, nameOf } = useWorkspace();
   const metas = useCapsules();
   const own = useQuery<{ authorUid: string; text: string }>(useMemo(() => query(col('capsuleBodies'), where('authorUid', '==', uid)), [col, uid]));
   const [opened, setOpened] = useState<Record<string, string>>({});
@@ -57,7 +57,7 @@ export default function Capsule() {
         <DateField label="Se abrirá el…" value={when} onChange={setWhen} minKey={tomorrow} />
         <Err>{err}</Err>
         <Btn label="Sellar cápsula 🔒" busy={busy} disabled={!text.trim() || !when} onPress={seal} />
-        <Muted>Tu pareja no podrá leerla hasta esa fecha: lo verifica el servidor, no el teléfono. Tampoco podrás editarla una vez sellada.</Muted>
+        <Muted>{personal ? 'Esta carta es privada y no se puede editar después de sellarla.' : 'Tu pareja no podrá leerla hasta la fecha programada. La fecha se verifica en el servidor.'}</Muted>
       </Card>
       {metas.loading ? <Loading /> : metas.data.length === 0 ? <Empty>No hay cartas todavía</Empty> : null}
       {metas.data.map((m) => {
@@ -70,7 +70,7 @@ export default function Capsule() {
         return (
           <Card key={m.id} tint={body && due ? c.peach : undefined}>
             <P>{due ? (body ? '💌 Abierta' : '🔓 Es la hora, abriendo…') : `🔒 Sellada · se abre ${fmtLong(key)} (${left > 0 ? `faltan ${left} d` : 'hoy'})`} · de {nameOf(m.authorUid)}</P>
-            {body ? <P>{body}</P> : null}
+            {body && (due || !personal) ? <P>{body}</P> : null}
             {mine ? <Row><Btn kind="ghost" label="Eliminar" onPress={() => del(m.id)} /></Row> : null}
           </Card>
         );

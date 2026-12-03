@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Pressable, Text } from 'react-native';
 import { DateModal } from '../../components/Dates';
 import { Btn, Card, Chip, Empty, Err, Input, Loading, Muted, Row, Screen, c, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { useQuery } from '../../lib/db';
 import { fmtLong, todayKey } from '../../lib/time';
 
@@ -11,7 +11,7 @@ type Plan = { text: string; kind: string; authorUid: string; done: boolean; sche
 const KINDS = ['Cita', 'Antojo', 'Plan futuro'];
 
 export default function Plans() {
-  const { uid, col, ref, nameOf } = useCouple();
+  const { uid, col, ref, nameOf } = useWorkspace();
   const { data, loading } = useQuery<Plan>(useMemo(() => query(col('plans'), orderBy('createdAt', 'desc')), [col]));
   const [text, setText] = useState('');
   const [kind, setKind] = useState(KINDS[0]);

@@ -11,7 +11,7 @@ export default function Login() {
   const { busy, err, run } = useAsync();
   return (
     <Screen center>
-      <H>Nido 💗</H>
+      <H>COUPLES 🤍</H>
       <Input placeholder="Correo" keyboardType="email-address" autoComplete="email" value={email} onChangeText={setEmail} />
       <Input placeholder="Clave" secureTextEntry autoComplete="current-password" value={pw} onChangeText={setPw} />
       <Err>{err}</Err>

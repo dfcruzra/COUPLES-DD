@@ -2,12 +2,12 @@ import { addDoc, query, serverTimestamp, where } from 'firebase/firestore';
 import { useMemo, useState } from 'react';
 import { Btn, Card, H2, Muted, P, Row, Screen, c } from '../../components/ui';
 import { PREGUNTAS, RETOS, pick } from '../../lib/content';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { useQuery } from '../../lib/db';
 import { todayKey } from '../../lib/time';
 
 export default function Games() {
-  const { col, uid } = useCouple();
+  const { col, uid } = useWorkspace();
   const [reto, setReto] = useState(() => pick(RETOS));
   const [preg, setPreg] = useState(() => pick(PREGUNTAS));
   const done = useQuery<{ text: string }>(useMemo(() => query(col('games'), where('type', '==', 'reto')), [col]));

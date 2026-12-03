@@ -1,7 +1,9 @@
 import { useCallback, useEffect } from 'react';
 import { AppState, Platform } from 'react-native';
 import { widgetDefaults, type WidgetData } from '../widgets/types';
-import { useCouple } from './couple';
+import { auth } from './firebase';
+import { flags } from './flags';
+import { useWorkspace } from './couple';
 import { useLastMessage } from './data';
 import { summary } from './schedule';
 import { addDays, dayId, startOfDay, todayKey } from './time';
@@ -24,7 +26,7 @@ export async function clearWidget() {
 
 /** Mantiene el widget sincronizado con horario, uniforme, último mensaje y modo calma. */
 export function useWidgetSync() {
-  const { uid, partnerUid, schedules, offset, partner, nameOf } = useCouple();
+  const { uid, partnerUid, schedules, offset, partner, nameOf } = useWorkspace();
   const last = useLastMessage();
   const partnerCalm = partner?.calmMode;
   const partnerName = partner?.displayName;
@@ -32,7 +34,7 @@ export function useWidgetSync() {
 
   const push = useCallback(async () => {
     const w = await load();
-    if (!w) return;
+    if (!w || flags.signingOut || auth.currentUser?.uid !== uid) return;
     const props = (key: string): WidgetData => {
       const u = uniformFor(key, offset), t = uniformFor(addDays(key, 1), offset);
       return {

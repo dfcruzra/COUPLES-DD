@@ -9,7 +9,7 @@ export const TREES = [
   { id: 'cerezo', name: 'Cerezo', emoji: '🌸' },
   { id: 'sauce', name: 'Sauce', emoji: '🌿' },
   { id: 'magico', name: 'Árbol mágico', emoji: '✨' },
-  { id: 'especial', name: 'Árbol especial', emoji: '💗' },
+  { id: 'especial', name: 'Árbol especial', emoji: '🤍' },
 ] as const;
 
 export type Tree = { type: string; by: string; note?: string | null };

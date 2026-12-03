@@ -1,7 +1,8 @@
 // Pruebas de reglas de seguridad. Requieren el Emulador de Firebase (Java 21+):  npm run test:rules
 // Usan el proyecto ficticio "demo-nido": jamás tocan tu proyecto real.
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { Timestamp, deleteDoc, doc, getDoc, getDocs, collection, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { Timestamp, arrayUnion, deleteDoc, doc, getDoc, getDocs, collection, query, serverTimestamp, setDoc, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { equal as assertEqual } from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { after, before, beforeEach, describe, test } from 'node:test';
 
@@ -51,15 +52,36 @@ describe('aislamiento entre parejas y verificación', () => {
 });
 
 describe('vinculación sin Cloud Functions', () => {
-  test('crear pareja: código válido, un solo miembro (yo) y sin pareja previa', async () => {
-    await assertSucceeds(setDoc(doc(N(), 'couples/QRSTUVWXY2'), { members: ['n'], createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(N(), 'couples/QRSTUVWXY3'), { members: ['n', 'o'], createdAt: serverTimestamp() }));
-    await assertFails(setDoc(doc(N(), 'couples/abc'), { members: ['n'], createdAt: serverTimestamp() }));            // formato de código
-    await assertFails(setDoc(doc(A(), 'couples/QRSTUVWXY4'), { members: ['a'], createdAt: serverTimestamp() }));     // ya tiene pareja
+  const create = (db: ReturnType<typeof A>, uid: string, id: string) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'couples', id), { members: [uid], createdAt: serverTimestamp() });
+    b.update(doc(db, 'users', uid), { coupleId: id });
+    return b.commit();
+  };
+  const join = (db: ReturnType<typeof A>, uid: string, id: string, members: string[]) => {
+    const b = writeBatch(db);
+    b.update(doc(db, 'couples', id), { members });
+    b.update(doc(db, 'users', uid), { coupleId: id });
+    return b.commit();
+  };
+  test('crear: el perfil y el espacio se guardan juntos o no se guarda ninguno', async () => {
+    const db = N();
+    const id = 'QRSTUVWXY2';
+    await assertFails(setDoc(doc(db, 'couples', id), { members: ['n'], createdAt: serverTimestamp() }));
+    await assertFails(create(db, 'n', 'abc'));
+    await assertFails(create(db, 'n', C));
+    const results = await Promise.allSettled([create(db, 'n', id), create(db, 'n', 'QRSTUVWXY3')]);
+    assertEqual(results.filter((r) => r.status === 'fulfilled').length, 1);
+    const current = (await getDoc(doc(db, 'users', 'n'))).get('coupleId');
+    assertEqual((await getDoc(doc(db, 'couples', current))).get('members')[0], 'n');
   });
-  test('unirse: solo a una pareja con 1 miembro, una sola vez', async () => {
-    await assertSucceeds(updateDoc(doc(N(), 'couples/WAITING234'), { members: ['w', 'n'] }));
-    await assertFails(updateDoc(doc(as('o'), 'couples/WAITING234'), { members: ['w', 'o'] }));   // 'o' ya tiene pareja
+  test('unirse: requiere actualizar el perfil y solo acepta a una segunda persona', async () => {
+    await assertFails(updateDoc(doc(N(), 'couples/WAITING234'), { members: ['w', 'n'] }));
+    await assertFails(join(O(), 'o', 'WAITING234', ['w', 'o']));
+    await assertSucceeds(join(N(), 'n', 'WAITING234', ['w', 'n']));
+    await assertFails(join(N(), 'n', C, ['a', 'b', 'n']));
+    await assertFails(join(N(), 'n', 'WAITING234', ['w', 'n', 'o']));
+    assertEqual((await getDoc(doc(N(), 'users', 'n'))).get('coupleId'), 'WAITING234');
   });
   test('no se puede entrar a una pareja completa ni agregar a otra persona', async () => {
     await assertFails(updateDoc(doc(N(), `${P}`), { members: ['a', 'b', 'n'] }));
@@ -68,7 +90,7 @@ describe('vinculación sin Cloud Functions', () => {
   test('perfil: coupleId solo hacia una pareja de la que soy miembro', async () => {
     await assertFails(updateDoc(doc(N(), 'users/n'), { coupleId: 'MNPQRSTUVW' }));
     await assertFails(updateDoc(doc(N(), 'users/n'), { coupleId: C }));
-    await assertSucceeds(updateDoc(doc(A(), 'users/a'), { coupleId: null }));
+    await assertFails(updateDoc(doc(A(), 'users/a'), { coupleId: null }));
   });
   test('perfil ajeno: la pareja lo lee, un extraño no', async () => {
     await assertSucceeds(getDoc(doc(A(), 'users/b')));
@@ -89,7 +111,12 @@ describe('desvincular y borrar', () => {
     await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), `${P}/messages/m1`), msg()));
     await assertSucceeds(deleteDoc(doc(B(), `${P}/messages/m1`)));
     await assertFails(deleteDoc(doc(O(), `${P}/messages/m1`)));
-    await assertSucceeds(deleteDoc(doc(B(), P)));
+    await assertFails(deleteDoc(doc(B(), P)));
+    await assertFails(updateDoc(doc(B(), P), { cleanupDone: ['a', 'b'] }));
+    await assertSucceeds(updateDoc(doc(B(), P), { cleanupDone: arrayUnion('b') }));
+    await assertFails(deleteDoc(doc(B(), P)));
+    await assertSucceeds(updateDoc(doc(A(), P), { cleanupDone: arrayUnion('a') }));
+    await assertSucceeds(deleteDoc(doc(A(), P)));
   });
   test('perfil: solo se borra sin pareja enlazada', async () => {
     await assertFails(deleteDoc(doc(A(), 'users/a')));
@@ -107,9 +134,10 @@ describe('cápsula del tiempo', () => {
   test('sellar: fecha futura, par metadata+cuerpo coherente', async () => {
     await assertSucceeds(seal(A(), 'c1', FUTURE()));
     await assertFails(seal(A(), 'c2', PAST()));
-    const b = writeBatch(A());   // fechas distintas entre metadata y cuerpo
-    b.set(doc(A(), `${P}/capsules/c3`), { authorUid: 'a', unlockDate: FUTURE(), createdAt: serverTimestamp() });
-    b.set(doc(A(), `${P}/capsuleBodies/c3`), { authorUid: 'a', text: 'x', unlockDate: PAST(), createdAt: serverTimestamp() });
+    const db = A();
+    const b = writeBatch(db);   // fechas distintas entre metadata y cuerpo
+    b.set(doc(db, `${P}/capsules/c3`), { authorUid: 'a', unlockDate: FUTURE(), createdAt: serverTimestamp() });
+    b.set(doc(db, `${P}/capsuleBodies/c3`), { authorUid: 'a', text: 'x', unlockDate: PAST(), createdAt: serverTimestamp() });
     await assertFails(b.commit());
     await assertFails(setDoc(doc(A(), `${P}/capsules/solo`), { authorUid: 'a', unlockDate: FUTURE(), createdAt: serverTimestamp() })); // sin cuerpo
   });
@@ -161,6 +189,8 @@ describe('bosque, recuerdos, tokens y otros', () => {
     const d = { tokens: ['ExponentPushToken[abc]'], updatedAt: serverTimestamp() };
     await assertSucceeds(setDoc(doc(A(), `${P}/devices/a`), d));
     await assertFails(setDoc(doc(B(), `${P}/devices/a`), d));
+    await assertFails(setDoc(doc(A(), `${P}/devices/a`), { ...d, tokens: [42] }));
+    await assertFails(setDoc(doc(A(), `${P}/devices/a`), { ...d, tokens: ['not-a-token'] }));
     await assertSucceeds(getDoc(doc(B(), `${P}/devices/a`)));
     await assertFails(getDoc(doc(O(), `${P}/devices/a`)));
   });
@@ -208,5 +238,42 @@ describe('bosque, recuerdos, tokens y otros', () => {
     await assertFails(setDoc(doc(A(), `${P}/system/reminders`), { x: 1 }));
     await assertFails(getDoc(doc(A(), 'rateLimits/join_a')));
     await assertFails(setDoc(doc(A(), `${P}/capsule/x`), { authorUid: 'a' }));
+  });
+});
+
+describe('espacio personal', () => {
+  test('solo su titular verificado puede crear, leer y borrar tareas privadas, incluso estando vinculado', async () => {
+    const path = 'personal/a/tasks/t1';
+    const task = { authorUid: 'a', description: 'Privada', dueDate: null, isShared: false, done: false, createdAt: serverTimestamp() };
+    await assertSucceeds(setDoc(doc(A(), path), task));
+    await assertSucceeds(getDocs(collection(A(), 'personal/a/tasks')));
+    await assertFails(getDoc(doc(B(), path)));
+    await assertFails(getDocs(collection(B(), 'personal/a/tasks')));
+    await assertFails(getDoc(doc(as('a', false), path)));
+    await assertFails(setDoc(doc(B(), path), task));
+    await assertFails(setDoc(doc(A(), 'personal/a/tasks/t2'), { ...task, isShared: true }));
+    await assertFails(setDoc(doc(A(), 'personal/a/messages/m1'), msg()));
+    await assertFails(setDoc(doc(A(), 'unknown/a/tasks/t1'), task));
+    await assertSucceeds(deleteDoc(doc(A(), path)));
+  });
+  test('una cápsula en el espacio privado sigue aislada y no impide limpiar la cuenta', async () => {
+    const db = A(), b = writeBatch(db), at = FUTURE();
+    b.set(doc(db, 'personal/a/capsules/c1'), { authorUid: 'a', unlockDate: at, createdAt: serverTimestamp() });
+    b.set(doc(db, 'personal/a/capsuleBodies/c1'), { authorUid: 'a', unlockDate: at, text: 'Privada', createdAt: serverTimestamp() });
+    await assertSucceeds(b.commit());
+    await assertFails(getDoc(doc(B(), 'personal/a/capsules/c1')));
+    await assertFails(getDoc(doc(B(), 'personal/a/capsuleBodies/c1')));
+    await assertSucceeds(getDocs(collection(db, 'personal/a/capsuleBodies')));
+  });
+  test('tras cerrar no hay nuevas escrituras compartidas; al salir se termina el acceso sin borrar datos privados', async () => {
+    const db = A(), task = doc(db, 'personal/a/tasks/t1');
+    await assertSucceeds(setDoc(task, { authorUid: 'a', description: 'Privada', dueDate: null, isShared: false, done: false, createdAt: serverTimestamp() }));
+    await assertSucceeds(setDoc(doc(db, `${P}/messages/m1`), msg()));
+    await assertSucceeds(updateDoc(doc(db, P), { closed: true, closedBy: 'a' }));
+    await assertFails(setDoc(doc(db, `${P}/messages/m2`), msg()));
+    await assertSucceeds(updateDoc(doc(db, 'users/a'), { coupleId: null }));
+    await assertFails(getDoc(doc(db, `${P}/messages/m1`)));
+    await assertFails(getDoc(doc(db, P)));
+    await assertSucceeds(getDoc(task));
   });
 });

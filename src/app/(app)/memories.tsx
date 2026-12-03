@@ -3,14 +3,14 @@ import { useMemo, useState } from 'react';
 import { Alert } from 'react-native';
 import { DateField } from '../../components/Dates';
 import { Btn, Card, Chip, Empty, Err, H2, Input, Loading, Muted, P, Row, Screen, c, useAsync } from '../../components/ui';
-import { useCouple } from '../../lib/couple';
+import { useWorkspace } from '../../lib/couple';
 import { useQuery } from '../../lib/db';
 import { fmtLong, todayKey } from '../../lib/time';
 
 type Memory = { date: string; title?: string; description?: string; authorUid: string };
 
 export default function Memories() {
-  const { uid, col, ref, nameOf } = useCouple();
+  const { uid, col, ref, nameOf } = useWorkspace();
   const [asc, setAsc] = useState(false);
   const { data, loading } = useQuery<Memory>(useMemo(() => query(col('memories'), orderBy('date', asc ? 'asc' : 'desc')), [col, asc]));
   const [date, setDate] = useState<string | null>(todayKey());

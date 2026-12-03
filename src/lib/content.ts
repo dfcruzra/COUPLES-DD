@@ -1,9 +1,9 @@
 export const pick = <T,>(a: readonly T[]) => a[Math.floor(Math.random() * a.length)];
 
-export const PULSES = ['Te quiero mucho ❤️', 'Pensando en ti 💭', 'Eres mi lugar favorito 🏡', 'Gracias por existir 🌸', 'Te mando un abrazo enorme 🤗', 'Contigo todo es mejor ✨', 'Me haces muy feliz 💗', 'Te extraño 🥺'];
+export const PULSES = ['Te quiero mucho 🤍', 'Pensando en ti 💭', 'Eres mi lugar favorito 🏡', 'Gracias por existir 🌸', 'Te mando un abrazo enorme 🤗', 'Contigo todo es mejor ✨', 'Me haces muy feliz 🤍', 'Te extraño 🥺'];
 
 export const DAILY = [
-  'Hoy es un buen día para decirle algo lindo a quien amas 💗', 'Un paso pequeño cada día también es avanzar 🌱', 'Respira hondo: lo estás haciendo mejor de lo que crees 🌿',
+  'Hoy es un buen día para decirle algo lindo a quien amas 🤍', 'Un paso pequeño cada día también es avanzar 🌱', 'Respira hondo: lo estás haciendo mejor de lo que crees 🌿',
   'Hoy mereces descansar sin culpa ☁️', 'Lo que siembras con cariño, florece 🌸', 'Eres capaz de cosas grandes, un paso a la vez ✨', 'Agradece una cosa pequeña de hoy 🍃',
 ];
 

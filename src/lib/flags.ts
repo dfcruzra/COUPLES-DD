@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
 // Estado de proceso (no persistente) para evitar condiciones de carrera en registro, desvinculación y borrado de cuenta.
-export const flags = { deleting: false, registering: false };
+export const flags = { deleting: false, registering: false, signingOut: false };
 
 let unlinking = false;
 let unlinkError = '';
